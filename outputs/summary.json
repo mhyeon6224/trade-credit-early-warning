@@ -2,13 +2,13 @@
   "final_model": "랜덤포레스트",
   "train_choice": "A안(이전 연도=0)",
   "thresholds": {
-    "t_yellow": 0.8189883778118316,
-    "t_red": 0.8744599922009882,
-    "t_single": 0.8189883778118316
+    "t_yellow": 0.800034817831714,
+    "t_red": 0.8635826468104093,
+    "t_single": 0.8119500464113295
   },
   "thresholds_unlisted": {
-    "t_yellow": 0.7700328281521169,
-    "t_red": 0.877730262002373
+    "t_yellow": 0.8408625273012567,
+    "t_red": 0.8775770782871607
   },
   "features": [
     "유동비율",
@@ -27,7 +27,7 @@
     "매출액증가율",
     "총자산증가율"
   ],
-  "feature_set": "절충 15개 (한국은행 11 + Altman 3 + Beaver 1)",
+  "feature_set": "최종 15개 (한국은행 11 + Altman 3 + Beaver 1)",
   "cost": {
     "amount": 1000,
     "loss_rate": 0.8,
