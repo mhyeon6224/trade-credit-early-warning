@@ -266,12 +266,51 @@ with tab3:
     n = len(TE)
     st.caption(f'최종 검증용 {n:,}건(기업-연도)에 거래 1건씩 했다고 가정. 실제 부도 직전 재무제표 {TE["target"].sum()}건.')
 
+    st.subheader('컷오프를 왜 0.5로 두지 않나 — 판별용(2012~2014) 컷오프별 총이익')
+    pt = F.payoff_table(**cost)
+    st.markdown(f'지금 비용 가정에서 **놓친 부도 1건은 {-pt[("green", 1)]:,.0f}만 원 손실**이에요. '
+                f'**잘못 막은 정상 거래처 1건은 {pt[("green", 0)]:,.0f}만 원 기회손실**이에요. '
+                '두 실수의 비용이 다르니, 컷오프는 0.5가 아니라 총이익이 가장 큰 곳으로 정해요(거래/보류 2단계 기준 곡선).')
+    grid = np.round(np.linspace(0.05, 0.99, 95), 3)
+    base = F.total_profit(np.repeat('green', len(VA)), VA['target'], **cost)
+    curve = pd.DataFrame({'컷오프': grid, '전부 거래 대비 총이익(만 원)': [
+        F.total_profit(np.where(VA['위험점수'] >= c, 'red', 'green'), VA['target'], **cost) - base for c in grid]}).set_index('컷오프')
+    st.dataframe(pd.DataFrame({'🟢 거래': [pt[('green', 0)], pt[('green', 1)]], '🟡 조건부': [pt[('yellow', 0)], pt[('yellow', 1)]],
+                               '🔴 보류': [pt[('red', 0)], pt[('red', 1)]]}, index=['실제 정상', '실제 부도'])
+                 .style.format('{:+,.0f}'), width='content')
+    st.caption('지금 비용 가정의 거래 1건당 손익(만 원). 사이드바를 바꾸면 이 표와 아래 곡선, 신호등 기준점이 함께 바뀌어요.')
+    import altair as alt
+    marks = pd.DataFrame({'컷오프': [0.5, T_Y, T_R], '선': ['0.5 (쓰지 않음)', f'노랑 기준 {T_Y:.3f}', f'빨강 기준 {T_R:.3f}']})
+    line = alt.Chart(curve.reset_index()).mark_line().encode(
+        x=alt.X('컷오프:Q', title='컷오프 (위험점수 ≥ 컷오프면 보류)'),
+        y=alt.Y('전부 거래 대비 총이익(만 원):Q', title='전부 거래 대비 총이익 (만 원)'))
+    zero = alt.Chart(pd.DataFrame({'y': [0]})).mark_rule(strokeDash=[2, 2], color='gray').encode(y='y:Q')
+    rules = alt.Chart(marks).mark_rule(strokeWidth=2).encode(
+        x='컷오프:Q', color=alt.Color('선:N', title='기준선', scale=alt.Scale(range=['black', 'orange', 'red'])))
+    st.altair_chart(line + zero + rules, width='stretch')
+    best_c = curve.idxmax().iloc[0]
+    st.caption(f'컷오프 0.5: {curve.loc[0.5].iloc[0]:+,.0f}만 원 · 이익 최대 컷오프 약 {best_c:.2f}: {curve.max().iloc[0]:+,.0f}만 원. '
+               f'신호등은 같은 방법으로 노랑 {T_Y:.3f}·빨강 {T_R:.3f} 두 값을 찾아요(사이드바).')
+
 with tab4:
+    pt_now = F.payoff_table(**cost)
     st.subheader('모델 성과 (🟡 노랑 이상 = 경보 = 양성, 기본 비용 가정의 기준값)')
     st.caption('훈련용 1999~2011 · 판별용 2012~2014(모델·기준값 선택) · 최종 검증용 2015~2018(마지막에 한 번만 확인)')
     m = pd.read_csv(OUT / 'metrics.csv')
     st.dataframe(m.pivot(index='모델', columns='구간', values=['재현율', '정밀도', 'F1', '정확도', 'ROC-AUC']).round(3),
                  width='stretch')
+    st.subheader(f'최종 모델 혼동행렬 — 최종 검증용 2015~2018, 신호등 3단계 (현재 비용 가정)')
+    dec_te = F.decide(TE['위험점수'].values, T_Y, T_R); y_te = TE['target'].values
+    cm = pd.DataFrame({(lab, k): [int(((dec_te == g) & (y_te == v)).sum()) if k == '건수'
+                                  else ((dec_te == g) & (y_te == v)).sum() * pt_now[(g, v)] for g in ['green', 'yellow', 'red']]
+                       for v, lab in [(0, '실제 정상'), (1, '실제 부도')] for k in ['건수', '금액(만 원)']},
+                      index=['🟢 거래', '🟡 조건부', '🔴 보류'])
+    st.dataframe(cm.style.format('{:,.0f}'), width='stretch')
+    st.caption('금액 = 건수 × 1건당 결과. 🟢인데 실제 부도 = 놓친 부도(외상 손실). 🔴인데 실제 정상 = 잘못 막은 정상 거래처(금액 0, 마진 기회손실). '
+               f'🟡는 손실을 {cost["yellow_loss_cut"]:.0%} 줄이는 대신 정상 거래처 {cost["yellow_churn"]:.0%}가 떠나요.')
+    if (OUT / 'figures' / '05_혼동행렬_모델별.png').exists():
+        with st.expander('모델 4종 혼동행렬: 컷오프 0.5 vs 판별용 컷오프 (노트북 02, 기본 비용 가정)'):
+            st.image(str(OUT / 'figures' / '05_혼동행렬_모델별.png'))
     # 상장사용(15개) vs 비상장용(14개, 시가총액 제외) — 같은 절차(훈련용 학습, 판별용 기준값), 현재 비용 가정
     from sklearn.metrics import roc_auc_score
     cmp15 = []

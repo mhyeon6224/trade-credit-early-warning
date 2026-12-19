@@ -223,7 +223,11 @@ def apply_winsor(R, lims):
     return R
 
 
-# ---------------- 비용(이익) 계산 ----------------
+# ================ 비대칭 비용과 컷오프 결정 ================
+# 핵심: 부도를 놓치면 외상값의 80%(-800만 원)를 잃고, 정상 거래처를 막으면 마진 10%(100만 원)만 잃는다.
+#       두 실수의 비용이 8배 다르므로 컷오프를 0.5로 고정하지 않는다.
+#       best_thresholds()가 판별용(2012~2014)에서 총이익이 가장 큰 노랑·빨강 기준점 두 개를 찾고,
+#       decide()가 그 두 기준점으로 신호등을 나눈다. 앱은 사이드바 비용이 바뀔 때마다 같은 함수로 다시 찾는다.
 # 모든 금액은 가정이며 앱에서 슬라이더로 바꾼다. 단위: 만 원.
 DEFAULT_COST = dict(
     amount=1000,        # 외상 거래 1건 금액 (1,000만 원)
@@ -235,7 +239,13 @@ DEFAULT_COST = dict(
 
 
 def payoff_table(amount, loss_rate, margin, yellow_loss_cut, yellow_churn):
-    """신호등 결정 x 실제 결과 -> 거래 1건의 이익(만 원). 빨강(보류)은 거래 없음 = 0."""
+    """비용·이익 행렬: (신호등 결정, 실제 결과) -> 거래 1건의 이익(만 원).
+
+    실제 결과 0 = 정상, 1 = 부도. 기본값이면
+      🟢 거래: 정상 +100(마진)   / 부도 -800(놓친 부도: 외상값 80% 손실)
+      🟡 조건부: 정상 +70(30% 이탈) / 부도 -400(선금·담보로 손실 절반)
+      🔴 보류: 정상 0(마진 100 기회손실) / 부도 0(손실 800을 피함)
+    """
     gain = amount * margin
     loss = amount * loss_rate
     return {
@@ -246,11 +256,15 @@ def payoff_table(amount, loss_rate, margin, yellow_loss_cut, yellow_churn):
 
 
 def decide(score, t_yellow, t_red):
-    """위험점수 -> 신호등. t_yellow <= t_red."""
+    """위험점수 -> 신호등. 점수 < 노랑 기준이면 🟢, 노랑 기준 ≤ 점수 < 빨강 기준이면 🟡, 점수 ≥ 빨강 기준이면 🔴.
+
+    두 기준을 같게 주면 거래/보류 2단계(컷오프 하나)가 된다. 기준값은 0.5가 아니라 best_thresholds()가 고른 값을 쓴다.
+    """
     return np.where(score >= t_red, 'red', np.where(score >= t_yellow, 'yellow', 'green'))
 
 
 def total_profit(decision, y, **cost):
+    """총이익 = 혼동행렬 각 칸의 건수 x 비용·이익 행렬의 금액을 모두 더한 값 (만 원). 정책 비교의 기준."""
     pt = payoff_table(**cost)
     # 둘 다 배열로 바꿔 위치로 맞춘다 (Series끼리 비교하면 인덱스가 달라 엉뚱하게 짝지어짐)
     d = np.asarray(decision); yy = np.asarray(y)
@@ -258,7 +272,12 @@ def total_profit(decision, y, **cost):
 
 
 def best_thresholds(score, y, grid=None, allow_yellow=True, **cost):
-    """검증 구간에서 총이익이 최대가 되는 (노랑, 빨강) 기준값을 찾는다."""
+    """컷오프 결정: 판별용 데이터에서 총이익이 가장 큰 (노랑, 빨강) 기준값 조합을 찾는다.
+
+    후보 기준값(점수 분위수 150개)의 모든 (노랑, 빨강) 쌍에 대해 total_profit과 같은 총이익을 계산해 최댓값을 고른다.
+    allow_yellow=False면 노랑 = 빨강인 거래/보류 2단계 컷오프 하나만 찾는다.
+    반환: (총이익, 노랑 기준, 빨강 기준)
+    """
     score = np.asarray(score); y = np.asarray(y)
     if grid is None:
         grid = np.unique(np.quantile(score, np.linspace(0.5, 0.999, 150)))
