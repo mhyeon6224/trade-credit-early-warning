@@ -338,6 +338,19 @@ def best_thresholds(score, y, grid=None, allow_yellow=True, **cost):
     return P[i, j], grid[ty_i[i, j]], grid[tr_i[i, j]]   # (총이익, t_yellow, t_red)
 
 
+def rowspan_table(header, groups):
+    """첫 칸(질문)을 rowspan으로 한 번만 쓰는 HTML 표. groups = [(질문, [[지표, ...], ...]), ...]
+    마크다운 표는 셀 병합이 안 돼서 노트북·앱·md 문서에 같은 HTML 표를 쓴다."""
+    from html import escape
+    b = 'style="border:1px solid rgba(128,128,128,.5);padding:4px 8px;text-align:left;vertical-align:middle"'   # 회색 반투명 테두리: 밝은·어두운 테마 모두 보임 (GitHub는 style을 지우고 자체 테두리를 씀)
+    out = ['<table style="border-collapse:collapse">', '<thead><tr>' + ''.join(f'<th align="left" {b}>{escape(h)}</th>' for h in header) + '</tr></thead>', '<tbody>']
+    for q, rows in groups:
+        for i, r in enumerate(rows):
+            first = f'<td rowspan="{len(rows)}" align="left" valign="middle" {b}>{escape(q)}</td>' if i == 0 else ''
+            out.append('<tr>' + first + ''.join(f'<td align="left" {b}>{escape(str(c))}</td>' for c in r) + '</tr>')
+    return '\n'.join(out + ['</tbody>', '</table>'])
+
+
 if __name__ == '__main__':   # 간단한 자체 점검
     pt = payoff_table(**DEFAULT_COST)
     assert pt[('green', 0)] == 100 and pt[('green', 1)] == -800 and pt[('yellow', 1)] == -400
@@ -373,4 +386,6 @@ if __name__ == '__main__':   # 간단한 자체 점검
     r2 = make_ratios(d.iloc[[1]].drop(columns=['company_name', 'year']), prev=d.iloc[[0]])
     assert np.isclose(r2.iloc[0]['총자산회전율'], r.loc[1, '총자산회전율'])
     assert [fmt(v) for v in (0.913, 62.0, 48789, -97100.0, 0.8, 0.004, float('nan'))] == ['0.91', '62', '48,789', '-97,100', '0.80', '0', '-']
+    t = rowspan_table(['질문', '지표'], [('Q1', [['a'], ['b']]), ('Q2', [['c']])])
+    assert t.count('<tr>') == 4 and t.count('rowspan="2"') == 1 and t.count('rowspan="1"') == 1
     print('features.py self-check ok')

@@ -192,8 +192,9 @@ with tab1:
     for col, k in zip(c, ['green', 'yellow', 'red']):
         col.info(f'{LIGHT[k][0]} **{LIGHT[k][1]}**\n\n{LIGHT[k][2]}')
     st.subheader('외상 전에 확인할 질문과 지표')
-    st.dataframe(pd.DataFrame([{'질문': q, '지표': k, '이 지표가 답하는 것': F.QUESTIONS[k]}
-                               for q, ks in F.QUESTION_GROUPS.items() for k in ks]), hide_index=True, width='stretch')
+    st.markdown(F.rowspan_table(['질문', '지표', '이 지표가 답하는 것'],
+                                [(q, [[k, F.QUESTIONS[k]] for k in ks]) for q, ks in F.QUESTION_GROUPS.items()]),
+                unsafe_allow_html=True)
     st.subheader('어떻게 만들었나')
     st.markdown(f"""
 - 데이터: 미국 NYSE·NASDAQ 상장사 8,971곳, 1999~2018년 재무제표 78,682건 (Kaggle *US Company Bankruptcy Prediction*, CC0)
