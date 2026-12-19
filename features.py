@@ -5,9 +5,29 @@
 import numpy as np
 import pandas as pd
 
+# ---------------- 숫자 표기 규칙 (노트북·앱 공통) ----------------
+def fmt(x):
+    """소수점 둘째 자리까지 표기하고, 정수가 되면 .00을 뺀다. 예: 0.913 -> '0.91', 62.0 -> '62', 48789 -> '48,789'."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return str(x)
+    if not np.isfinite(v):
+        return '-'
+    s = f'{v:,.2f}'
+    s = s[:-3] if s.endswith('.00') else s
+    return '0' if s == '-0' else s
+
+
+def use_fmt():
+    """pandas 표 출력(일반 표·Styler)에 같은 규칙을 기본값으로 건다."""
+    pd.set_option('display.float_format', fmt)
+    pd.set_option('styler.format.formatter', fmt)
+
+
 # ---------------- 데이터 분할 (시간순) ----------------
 # 6:2:2를 목표로 하되, 한 연도가 중간에 잘리지 않도록 연도 단위로 맞췄다.
-# 연도별 누적 행 비율이 60%·80%에 가장 가까운 해 = 2009년(62.0%)·2013년(79.9%) -> 실제 약 62 : 18 : 20 (01 노트북 4-0)
+# 연도별 누적 행 비율이 60%·80%에 가장 가까운 해 = 2009년(62%)·2013년(79.90%) -> 실제 약 62 : 18 : 20 (01 노트북 4-0)
 TRAIN_END, VALID_END = 2009, 2013
 PART = {'훈련용': (1999, TRAIN_END), '판별용': (TRAIN_END + 1, VALID_END), '최종 검증용': (VALID_END + 1, 2018)}
 
@@ -80,7 +100,7 @@ FEATURE_SETS = {
 SELECTED = '최종 15개 (한국은행 11 + Altman 3 + Beaver 1)'
 FEAT = FEATURE_SETS[SELECTED]                # 모델 입력 변수
 # 1차 선정 15개에서 뺀 지표와 이유 (02 노트북 1-2·1-3 수치 근거)
-DROPPED = {'부채비율': '자기자본이 0 이하면 계산 불능 — 부도 직전 기업의 약 40%가 빔(훈련용 38.5%, 전체 41.7%). 자기자본비율과 순위상관 1.00 (앱에서는 참고 지표로 표시)',
+DROPPED = {'부채비율': '자기자본이 0 이하면 계산 불능 — 부도 직전 기업의 약 40%가 빔(훈련용 38.50%, 전체 41.70%). 자기자본비율과 순위상관 1.00 (앱에서는 참고 지표로 표시)',
            '유동부채비율': '부채비율과 같은 이유로 자본잠식 기업에서 빔',
            '자기자본순이익률(ROE)': '평균 자기자본이 음수면 계산 불능, ROA와 순위상관 0.96',
            '재고자산회전율': '재고 없는 기업 등으로 결측 약 35%, 단독 구분력 약함',
@@ -352,4 +372,5 @@ if __name__ == '__main__':   # 간단한 자체 점검
     # 앱처럼 전년 값을 따로 넣는 경우도 같은 답
     r2 = make_ratios(d.iloc[[1]].drop(columns=['company_name', 'year']), prev=d.iloc[[0]])
     assert np.isclose(r2.iloc[0]['총자산회전율'], r.loc[1, '총자산회전율'])
+    assert [fmt(v) for v in (0.913, 62.0, 48789, -97100.0, 0.8, 0.004, float('nan'))] == ['0.91', '62', '48,789', '-97,100', '0.80', '0', '-']
     print('features.py self-check ok')
