@@ -5,6 +5,15 @@
 
 AI 비즈니스 최종 챌린지(AI Business Challenge) 과제.
 
+## 먼저 읽을 문서 (VS Code에서 열고 Ctrl+Shift+V로 미리보기)
+
+| 문서 | 내용 |
+|---|---|
+| [`report/목표_설정.md`](report/목표_설정.md) | 이 데이터가 무엇인지(GitHub 설명 vs 실제 파일), 우리가 재려는 것, 분석 순서 |
+| [`report/변수_선정_근거.md`](report/변수_선정_근거.md) | 지표 15개를 고른 이유와 출처 (1차 선정 → 자료 조사·데이터 점검 → 최종 15개) |
+| [`report/보고서_초안.md`](report/보고서_초안.md) | 보고서 장별 초안과 수치 |
+| [`report/내가_설명할_것.md`](report/내가_설명할_것.md) | 발표 때 직접 설명할 판단 14가지 |
+
 ## 파일 구성
 
 | 파일 | 내용 |
@@ -15,6 +24,7 @@ AI 비즈니스 최종 챌린지(AI Business Challenge) 과제.
 | `app.py` | Streamlit 앱 |
 | `data/american_bankruptcy.csv` | 원본 데이터 |
 | `outputs/` | 학습된 모델, 기준값, 성과표, 그래프 |
+| `참고자료/` | 초기 검토 기록 (1차 선정 지표 목록, 주제·데이터 정리) — 앱·노트북은 읽지 않음 |
 
 ## 데이터
 
