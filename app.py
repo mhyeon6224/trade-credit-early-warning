@@ -87,10 +87,12 @@ def thresholds_for(cost_items, col='위험점수'):
 
 
 T_Y, T_R = thresholds_for(tuple(cost.items()))
+def risk_pct(v):   # 위험점수(0~1)를 % 표기로: 0.0425 -> '4.25%'
+    return F.fmt(v * 100) + '%'
 TU_Y, TU_R = thresholds_for(tuple(cost.items()), '위험점수_비상장')
 st.sidebar.markdown(f'**현재 기준값** (판별용 2010~2013에서 이익 최대)\n\n'
-                    f'- 🟡 노랑: 위험점수 ≥ {F.fmt(T_Y)} (상위 {F.fmt((VA["위험점수"] >= T_Y).mean()*100)}%)\n'
-                    f'- 🔴 빨강: 위험점수 ≥ {F.fmt(T_R)} (상위 {F.fmt((VA["위험점수"] >= T_R).mean()*100)}%)')
+                    f'- 🟡 노랑: 모델이 본 부도 위험 ≥ {risk_pct(T_Y)} (전체 기업 중 위험도 상위 {F.fmt((VA["위험점수"] >= T_Y).mean()*100)}%)\n'
+                    f'- 🔴 빨강: 모델이 본 부도 위험 ≥ {risk_pct(T_R)} (전체 기업 중 위험도 상위 {F.fmt((VA["위험점수"] >= T_R).mean()*100)}%)')
 
 
 TR = D[D['구간'] == '훈련용']
@@ -131,7 +133,7 @@ def diagnose(row, unlisted=False):
     with c1:
         st.markdown(f'<div style="font-size:72px;text-align:center">{icon}</div>', unsafe_allow_html=True)
         st.markdown(f'<h3 style="text-align:center">{title}</h3>', unsafe_allow_html=True)
-        st.caption(f'위험점수 {F.fmt(s)} · 위험도 상위 {F.fmt(rank)}% (2010~2013 상장사 기준)')
+        st.caption(f'모델이 본 부도 위험 {risk_pct(s)} · 전체 기업 중 위험도 상위 {F.fmt(rank)}% (2010~2013 상장사 기준)')
         if unlisted:
             st.caption('시가총액 없이 14개 지표로 진단했어요(비상장용 모델, 판별 성능이 15개 모델보다 낮아요).')
     with c2:
@@ -279,9 +281,9 @@ with tab3:
                  .style.format('{:+,.0f}'), width='content')
     st.caption('지금 비용 가정의 거래 1건당 손익(만 원). 사이드바를 바꾸면 이 표와 아래 곡선, 신호등 기준점이 함께 바뀌어요.')
     import altair as alt
-    marks = pd.DataFrame({'컷오프': [0.5, T_Y, T_R], '선': ['0.50 (쓰지 않음)', f'노랑 기준 {F.fmt(T_Y)}', f'빨강 기준 {F.fmt(T_R)}']})
+    marks = pd.DataFrame({'컷오프': [0.5, T_Y, T_R], '선': ['0.50 (쓰지 않음)', f'노랑 기준 {risk_pct(T_Y)}', f'빨강 기준 {risk_pct(T_R)}']})
     line = alt.Chart(curve.reset_index()).mark_line().encode(
-        x=alt.X('컷오프:Q', title='컷오프 (위험점수 ≥ 컷오프면 보류, 로그 눈금)', scale=alt.Scale(type='log')),
+        x=alt.X('컷오프:Q', title='컷오프 (모델이 본 부도 위험 ≥ 컷오프면 보류, 0.05 = 5%, 로그 눈금)', scale=alt.Scale(type='log')),
         # 낮은 컷오프 쪽은 손해가 매우 커서 최댓값 근처가 안 보이므로 아래쪽을 잘라 보여준다 (정확한 값은 아래 캡션)
         y=alt.Y('전부 거래 대비 총이익(만 원):Q', title='전부 거래 대비 총이익 (만 원)',
                 scale=alt.Scale(domain=[-60000, max(5000.0, float(curve.max().iloc[0]) * 1.3)], clamp=True)))
@@ -290,8 +292,8 @@ with tab3:
         x='컷오프:Q', color=alt.Color('선:N', title='기준선', scale=alt.Scale(range=['black', 'orange', 'red'])))
     st.altair_chart(line + zero + rules, width='stretch')   # 2단계 이익 곡선 + 0.50·노랑·빨강 기준선
     best_c = curve.idxmax().iloc[0]
-    st.caption(f'컷오프 0.50: {curve.loc[0.5].iloc[0]:+,.0f}만 원 · 이익 최대 컷오프 약 {F.fmt(best_c)}: {curve.max().iloc[0]:+,.0f}만 원. '
-               f'신호등은 같은 방법으로 노랑 {F.fmt(T_Y)}·빨강 {F.fmt(T_R)} 두 값을 찾아요(사이드바).')
+    st.caption(f'컷오프 0.50: {curve.loc[0.5].iloc[0]:+,.0f}만 원 · 이익 최대 컷오프 약 {risk_pct(best_c)}: {curve.max().iloc[0]:+,.0f}만 원. '
+               f'신호등은 같은 방법으로 노랑 {risk_pct(T_Y)}·빨강 {risk_pct(T_R)} 두 값을 찾아요(사이드바).')
 
     st.markdown('**컷오프를 올리면 무엇을 얻고 잃나** (판별용, 최종 모델)')
     yv = VA['target'].values == 1; sv = VA['위험점수'].values
@@ -361,7 +363,7 @@ with tab4:
 - **미국 상장사** 데이터예요. 한국 중소기업 거래처에 그대로 쓰려면 한국 데이터로 다시 학습해야 해요.
 - 기업명이 익명이고, 이자비용·현금흐름 항목이 없어 이자보상배율 대신 EBITDA/총부채(Beaver 근사)를 썼어요.
 - 정상 기업의 약 68%(전체 기준)는 2018년 전에 데이터가 끝나요(인수합병·상장폐지 등). 일부 부도가 정상에 섞였을 수 있어요.
-- 위험점수는 실제 부도 확률과 딱 맞지 않아요(예: 점수 0.05 이상 구간의 실제 부도 비율은 약 20%). 그래서 '확률'이 아니라 **순위**로 해석해요.
+- '모델이 본 부도 위험(%)'은 실제 부도 확률과 딱 맞지 않아요(예: 5% 이상 구간의 실제 부도 비율은 약 20%). 그래서 '확률'이 아니라 **순위**로 해석해요.
 - 불균형(부도 0.70%)은 언더샘플링이나 학습 가중치 대신 **비용 기준 컷오프**로 다뤄요. 판별용 비교에서 그쪽 이익이 가장 컸어요(노트북 02 3-3).
 - 비용(외상 금액·손실률·마진·이탈률)은 모두 가정이에요. 마진이 크고 손실률이 낮으면 '전부 거래'보다 못할 수 있어요(③ 탭에서 확인).
 - 정답은 '부도 기업의 마지막 재무제표'예요. 실제 파산 신청 연도는 파일에 없어서 **대리 지표**예요.
