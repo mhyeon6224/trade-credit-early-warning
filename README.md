@@ -1,0 +1,39 @@
+# 🚦 거래처 부도 조기경보
+
+중소기업 사장님이 **외상·어음 거래를 하기 전에** 상대 기업의 재무 안정성으로 부도 위험을 보고,
+**오분류 비용**(못 받는 손실 vs 놓친 이익)을 고려해 🟢 거래 / 🟡 선금·담보 요구 / 🔴 보류 를 권하는 Streamlit 웹앱.
+
+AI 비즈니스 최종 챌린지(AI Business Challenge) 과제.
+
+## 파일 구성
+
+| 파일 | 내용 |
+|---|---|
+| `01_데이터탐색.ipynb` | 데이터 검증, 부도 라벨 재정의, 재무비율·윈저라이징, 부도/정상 비교, 시간순 분할 계획 |
+| `02_모델링.ipynb` | 변수 선정 근거, 단순 정책·로지스틱 회귀·의사결정나무·랜덤포레스트·신경망 비교, 비용 기반 신호등 기준값, 민감도, 최종 평가 |
+| `features.py` | 노트북과 앱이 같이 쓰는 전처리·비용 계산 함수 (보고서 숫자와 앱 숫자를 일치시키기 위함) |
+| `app.py` | Streamlit 앱 |
+| `data/american_bankruptcy.csv` | 원본 데이터 |
+| `outputs/` | 학습된 모델, 기준값, 성과표, 그래프 |
+
+## 데이터
+
+- Kaggle *US Company Bankruptcy Prediction Dataset* (utkarshx27, CC0) — 미국 NYSE·NASDAQ 상장사 8,971곳, 1999~2018, 78,682건
+- 원 출처: Lombardo et al. (2022), *Machine Learning for Bankruptcy Prediction in the American Stock Market: Dataset and Benchmarks*, Future Internet 14(8):244 · https://github.com/sowide/bankruptcy_dataset
+- 원본 라벨은 부도 기업의 모든 연도가 `failed`로 되어 있어, 부도 기업의 **마지막 재무제표 연도만 1**(부도 직전 재무 상태)로 다시 정의했다.
+
+## 로컬 실행
+
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+비밀번호는 과제에서 지정한 값이다. 배포 시 Streamlit secrets에 `APP_PASSWORD`를 두면 그 값을 쓴다.
+
+## Streamlit Community Cloud 배포
+
+1. https://share.streamlit.io 에 GitHub 계정으로 로그인
+2. **Create app** → 이 저장소, 브랜치 `main`, 파일 `app.py`
+3. Advanced settings에서 Python 버전 선택 (모델은 scikit-learn 1.9.0으로 저장 → `requirements.txt`와 같은 버전 유지)
+4. Deploy
