@@ -270,7 +270,7 @@ with tab3:
     st.markdown(f'지금 비용 가정에서 **놓친 부도 1건은 {-pt[("green", 1)]:,.0f}만 원 손실**이에요. '
                 f'**잘못 막은 정상 거래처 1건은 {pt[("green", 0)]:,.0f}만 원 기회손실**이에요. '
                 '두 실수의 비용이 다르니, 컷오프는 0.50이 아니라 총이익이 가장 큰 곳으로 정해요(거래/보류 2단계 기준 곡선).')
-    grid = np.round(np.linspace(0.05, 0.99, 95), 3)
+    grid = np.unique(np.round(np.r_[np.linspace(0.002, 0.1, 50), np.linspace(0.1, 0.99, 90), 0.5], 4))   # 이익 최대 지점이 0.1 아래라 그 구간을 촘촘히
     base = F.total_profit(np.repeat('green', len(VA)), VA['target'], **cost)
     curve = pd.DataFrame({'컷오프': grid, '전부 거래 대비 총이익(만 원)': [
         F.total_profit(np.where(VA['위험점수'] >= c, 'red', 'green'), VA['target'], **cost) - base for c in grid]}).set_index('컷오프')
@@ -281,7 +281,7 @@ with tab3:
     import altair as alt
     marks = pd.DataFrame({'컷오프': [0.5, T_Y, T_R], '선': ['0.50 (쓰지 않음)', f'노랑 기준 {F.fmt(T_Y)}', f'빨강 기준 {F.fmt(T_R)}']})
     line = alt.Chart(curve.reset_index()).mark_line().encode(
-        x=alt.X('컷오프:Q', title='컷오프 (위험점수 ≥ 컷오프면 보류)'),
+        x=alt.X('컷오프:Q', title='컷오프 (위험점수 ≥ 컷오프면 보류, 로그 눈금)', scale=alt.Scale(type='log')),
         # 낮은 컷오프 쪽은 손해가 매우 커서 최댓값 근처가 안 보이므로 아래쪽을 잘라 보여준다 (정확한 값은 아래 캡션)
         y=alt.Y('전부 거래 대비 총이익(만 원):Q', title='전부 거래 대비 총이익 (만 원)',
                 scale=alt.Scale(domain=[-60000, max(5000.0, float(curve.max().iloc[0]) * 1.3)], clamp=True)))
@@ -299,7 +299,7 @@ with tab3:
                         '재현율(부도 중 경보)': [((sv >= c) & yv).sum() / yv.sum() for c in grid],
                         '정밀도(경보 중 실제 부도)': [((sv >= c) & yv).sum() / max(1, (sv >= c).sum()) for c in grid],
                         '특이도(정상 중 거래)': [((sv < c) & ~yv).sum() / (~yv).sum() for c in grid]}).melt('컷오프', var_name='지표', value_name='비율')
-    st.altair_chart(alt.Chart(rps).mark_line().encode(x=alt.X('컷오프:Q', title='컷오프'), y=alt.Y('비율:Q', title='비율'),
+    st.altair_chart(alt.Chart(rps).mark_line().encode(x=alt.X('컷오프:Q', title='컷오프 (로그 눈금)', scale=alt.Scale(type='log')), y=alt.Y('비율:Q', title='비율'),
                                                        color=alt.Color('지표:N', title='지표')) + rules, width='stretch')
 
     st.markdown('**비용 가정에 따라 AI 신호등이 더 버는 금액** (판별용, 조합마다 기준점을 다시 찾음, 나머지 가정은 사이드바 값)')
@@ -361,7 +361,8 @@ with tab4:
 - **미국 상장사** 데이터예요. 한국 중소기업 거래처에 그대로 쓰려면 한국 데이터로 다시 학습해야 해요.
 - 기업명이 익명이고, 이자비용·현금흐름 항목이 없어 이자보상배율 대신 EBITDA/총부채(Beaver 근사)를 썼어요.
 - 정상 기업의 약 68%(전체 기준)는 2018년 전에 데이터가 끝나요(인수합병·상장폐지 등). 일부 부도가 정상에 섞였을 수 있어요.
-- 위험점수는 불균형 보정 때문에 실제 확률보다 높게 나와요. 그래서 '확률'이 아니라 **순위**로 해석해요.
+- 위험점수는 실제 부도 확률과 딱 맞지 않아요(예: 점수 0.05 이상 구간의 실제 부도 비율은 약 20%). 그래서 '확률'이 아니라 **순위**로 해석해요.
+- 불균형(부도 0.70%)은 언더샘플링이나 학습 가중치 대신 **비용 기준 컷오프**로 다뤄요. 판별용 비교에서 그쪽 이익이 가장 컸어요(노트북 02 3-3).
 - 비용(외상 금액·손실률·마진·이탈률)은 모두 가정이에요. 마진이 크고 손실률이 낮으면 '전부 거래'보다 못할 수 있어요(③ 탭에서 확인).
 - 정답은 '부도 기업의 마지막 재무제표'예요. 실제 파산 신청 연도는 파일에 없어서 **대리 지표**예요.
 - **흑자인데 부도한 기업**을 잘 잡지 못해요(최종 검증용 {PD_N}곳 중 {PD_HIT}곳, 현재 기준값). 흑자 기업 안내는 참고용이에요.
