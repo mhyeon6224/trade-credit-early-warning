@@ -1,0 +1,13 @@
+.ipynb_checkpoints/
+__pycache__/
+*.pyc
+.DS_Store
+~$*
+*.tmp
+# 배포 비밀값
+.streamlit/secrets.toml
+.env
+# 저자 GitHub 원본 CSV: 헤더 순서 어긋남·단위 오류가 있어 분석에 쓰지 않음 (출처는 README에 링크)
+data/american_bankruptcy_github_원본.csv
+# 노트북 실행으로 다시 만들어지는 중간 파일
+data/01_features.csv
