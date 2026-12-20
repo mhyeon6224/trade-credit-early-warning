@@ -128,8 +128,8 @@ def risk_pct(v):   # 위험점수(0~1)를 % 표기로: 0.0425 -> '4.25%'
 
 
 st.sidebar.markdown(f'**현재 기준값** (판별용 2010~2013에서 이익 최대)\n\n'
-                    f'- 🟡 노랑: 모델이 본 부도 위험 ≥ {risk_pct(T_Y)} (전체 기업 중 위험도 상위 {F.fmt((VA["위험점수"] >= T_Y).mean()*100)}%)\n'
-                    f'- 🔴 빨강: 모델이 본 부도 위험 ≥ {risk_pct(T_R)} (전체 기업 중 위험도 상위 {F.fmt((VA["위험점수"] >= T_R).mean()*100)}%)')
+                    f'- 🟡 노랑: 모델 위험점수 ≥ {risk_pct(T_Y)} (전체 기업 중 위험도 상위 {F.fmt((VA["위험점수"] >= T_Y).mean()*100)}%)\n'
+                    f'- 🔴 빨강: 모델 위험점수 ≥ {risk_pct(T_R)} (전체 기업 중 위험도 상위 {F.fmt((VA["위험점수"] >= T_R).mean()*100)}%)')
 
 PROFIT_DEFAULT_SHARE = TR.loc[TR['target'] == 1, '흑자여부'].mean() * 100
 _pd = (TE['target'] == 1) & (TE['흑자여부'] == 1)
@@ -371,7 +371,7 @@ S = strategy(E, A)
 def who():
     icon = LIGHT[A['decision']][0]
     st.markdown(f'<div class="who">📌 <b>{html.escape(E["name"])}</b> · {E["source"]} · {icon} {LIGHT[A["decision"]][1]}'
-                f' · 모델이 본 부도 위험 {risk_pct(A["score"])}'
+                f' · 모델 위험점수 {risk_pct(A["score"])}'
                 f'{" · 시가총액 제외 모델(14개)" if E["unlisted"] else ""}</div>', unsafe_allow_html=True)
 
 
@@ -380,6 +380,51 @@ def card(step, title, body):
 
 
 # ---------------- 6. 보고서 (자체 완결 HTML, 브라우저에서 인쇄하면 PDF) ----------------
+def review_reasons(a):
+    """훈련 표본에서 상대적으로 취약한 지표를 실제 수치와 함께 표시한다."""
+    data = a['ind']
+    weak = data[data['지표'].isin(F.FEAT) & (data['안전도 위치'] < 20)]
+    return [
+        f"{row['지표']} {F.fmt(row['값'])} · 정상 중앙값 {F.fmt(row['정상 중앙값'])} · 안전도 {F.fmt(row['안전도 위치'])}/100"
+        for _, row in weak.nsmallest(3, '안전도 위치').iterrows()
+    ]
+
+
+def pdf_report(report):
+    """같은 진단 내용을 한글 글꼴을 지원하는 A4 문서로 출력한다."""
+    import io
+    import pymupdf
+
+    body = report.split('</button>', 1)[1].split('</body>', 1)[0]
+    for icon in ('🟢', '🟡', '🔴'):
+        body = body.replace(icon, '')
+    css = """
+    body {font-size: 10pt; line-height: 1.45; color: #253453;}
+    h1, h2 {color: #193968;}
+    h1 {font-size: 19pt;}
+    h2 {font-size: 13pt; margin-top: 14pt;}
+    table {width: 100%; border-collapse: collapse; font-size: 9pt;}
+    th, td {padding: 4pt; border: 0.5pt solid #ced9e8;}
+    th {background-color: #193968; color: white;}
+    .verdict {background-color: #edf4fc; padding: 9pt;}
+    """
+    stream = io.BytesIO()
+    writer = pymupdf.DocumentWriter(stream)
+    page = pymupdf.paper_rect('a4')
+    area = page + (34, 35, -34, -35)
+    # 재무지표 상세와 거래 전략은 각각 새 페이지에서 시작한다.
+    for section in body.replace('<h2>4.', '<!--page--><h2>4.').replace('<h2>5.', '<!--page--><h2>5.').split('<!--page-->'):
+        story = pymupdf.Story(html=section, user_css=css)
+        more = True
+        while more:
+            device = writer.begin_page(page)
+            more, _ = story.place(area)
+            story.draw(device)
+            writer.end_page()
+    writer.close()
+    return stream.getvalue()
+
+
 def report_html(e, a, s):
     esc = html.escape
     icon, title, msg = LIGHT[a['decision']]
@@ -411,7 +456,7 @@ th,td{{border:1px solid #D7DEEC;padding:6px 8px;text-align:left}} th{{background
 <div class="sub">{esc(e['name'])} · 입력 방식: {esc(e['source'])} · 작성일 {date.today():%Y-%m-%d} · 거래처 부도 조기경보 시스템</div>
 <h2>1. 판정</h2>
 <div class="verdict"><b>{icon} {title}</b><br>{esc(msg)}<br>
-모델이 본 부도 위험 <b>{risk_pct(a['score'])}</b> · 전체 기업 중 위험도 상위 {F.fmt(a['rank'])}% (2010~2013 상장사 기준) ·
+모델 위험점수 <b>{risk_pct(a['score'])}</b> · 전체 기업 중 위험도 상위 {F.fmt(a['rank'])}% (2010~2013 상장사 기준) ·
 기준값 노랑 {risk_pct(a['ty'])} / 빨강 {risk_pct(a['tr'])}{' · 시가총액 제외 모델(14개)' if e['unlisted'] else ''}</div>
 <h2>2. 질문 5가지로 본 재무 상태</h2>
 <p class="note">안전도 위치: 0 = 가장 위험한 쪽, 100 = 가장 안전한 쪽 (훈련용 1999~2009 상장사 기준 백분위, 질문 묶음 평균)</p>
@@ -420,6 +465,8 @@ th,td{{border:1px solid #D7DEEC;padding:6px 8px;text-align:left}} th{{background
 <h2>4. 지표 15개 상세</h2>
 <table><tr><th>질문</th><th>지표</th><th>값</th><th>안전도 위치</th><th>정상 중앙값</th><th>부도 직전 중앙값</th><th>상태</th></tr>{irows}</table>
 <h2>5. 추천 거래 전략</h2>
+<p>우선 확인할 지표 (훈련 표본 안전도 20 미만)</p>
+<ul>{''.join('<li>' + esc(reason) + '</li>' for reason in review_reasons(a)) or '<li>해당 지표 없음</li>'}</ul>
 <p><b>{esc(s['headline'])}</b></p>
 <table><tr><th>항목</th><th>제안</th><th>근거</th></tr>{terms}</table>
 <p><b>약한 질문 묶음에 맞춘 추가 조치</b></p><ul>{weak}</ul>
@@ -439,10 +486,34 @@ th,td{{border:1px solid #D7DEEC;padding:6px 8px;text-align:left}} th{{background
 st.markdown('<div class="hero"><span class="tag">AI Business Challenge 2027 · 경영학과 202543177 문지현</span>'
             '<h1>🚦 거래처 부도 조기경보 시스템</h1>'
             '<p>외상·어음 거래 전에, 거래처 재무제표로 부도 위험을 보고 거래 조건까지 정하세요.</p></div>', unsafe_allow_html=True)
-tab0, tab_in, tab_an, tab_res, tab_st, tab_rep, tab_policy, tab_perf = st.tabs(
-    ['🏠 서비스 소개', '① 데이터 입력', '② 재무 분석', '③ 신호등 결과', '④ 거래 전략', '⑤ 보고서', '📊 정책 비교', '📈 모델 성과와 한계'])
+business, evidence = st.tabs(['거래처 진단', '분석 과정·성과'])
+with business:
+    tab0, tab_in, tab_an, tab_res, tab_st, tab_rep = st.tabs([
+        '이용 안내', '① 데이터 입력', '② 재무 분석', '③ 신호등 결과', '④ 거래 전략', '⑤ 보고서'
+    ])
+
+with evidence:
+    method, tab_policy, tab_perf = st.tabs(['분석 과정', '정책 비교', '모델 성과와 한계'])
+    with method:
+        st.subheader('거래 기준을 어떻게 정했나요?')
+        st.write('미국 상장기업 8,971곳의 재무제표 78,682건을 연도순으로 나눴습니다.')
+        st.info('부도기업의 마지막 관측연도 609건을 부실 사례로 정의했습니다. 실제 파산 신청일과 외상대금 회수 기록은 자료에 없습니다.')
+        st.dataframe(pd.DataFrame([
+            ['훈련', '1999~2009', '48,789건', '재무비율 계산, 극단값과 결측치 처리 기준 설정, 모델 학습'],
+            ['판별', '2010~2013', '14,107건', '모델 4종과 불균형 처리 방식 비교, 거래 손익을 기준으로 경계값 선택'],
+            ['최종 검증', '2014~2018', '15,786건', '선택한 정책과 전부 거래했을 때의 모의 손익 비교']
+        ], columns=['단계', '회계연도', '관측치', '분석 내용']), hide_index=True, width='stretch')
+        st.markdown('**모델별 비교** · 질문을 선택하면 해당 지표의 최종 검증 결과를 볼 수 있습니다.')
+        question = st.selectbox('평가 기준', ['위험 순위를 잘 구분했나요?', '부실 사례를 얼마나 잡았나요?', '경보 중 부실 사례는 얼마나 되나요?'])
+        measure = {'위험 순위를 잘 구분했나요?': 'ROC-AUC', '부실 사례를 얼마나 잡았나요?': '재현율',
+                   '경보 중 부실 사례는 얼마나 되나요?': '정밀도'}[question]
+        results = pd.read_csv(OUT / 'metrics.csv')
+        scores = results.loc[results['구간'] == '최종 검증용'].set_index('모델')[measure].sort_values(ascending=False)
+        st.bar_chart(scores, horizontal=True, color='#263C76', sort=False)
+        st.caption('기본 비용 조건의 저장된 평가 결과입니다. 사이드바 조건을 바꾼 효과는 정책 비교에서 확인하세요.')
 
 with tab0:
+    st.info("내 거래처를 보려면 ① 데이터 입력에서 시작하세요. 예시 기업은 ③ 신호등 결과에서 바로 확인할 수 있습니다.")
     c = st.columns(5)
     for col_, (stp, t, b) in zip(c, [('STEP 01', '데이터 입력', '예시 기업, 직접 입력, CSV 업로드 중 편한 방법으로 거래처를 넣어요.'),
                                     ('STEP 02', '재무 분석', '질문 5가지·지표 15개를 정상 기업, 부도 직전 기업과 비교해요.'),
@@ -611,7 +682,7 @@ with tab_res:
     with c1:
         fg = '#1F2937' if d == 'yellow' else '#fff'
         st.markdown(f'<div class="verdict" style="background:{COLOR[d]};color:{fg}"><div style="font-size:3.2rem">{icon}</div>'
-                    f'<div class="big">{title}</div><div>모델이 본 부도 위험 <b>{risk_pct(A["score"])}</b></div>'
+                    f'<div class="big">{title}</div><div>모델 위험점수 <b>{risk_pct(A["score"])}</b></div>'
                     f'<div>전체 기업 중 위험도 상위 {F.fmt(A["rank"])}%</div></div>', unsafe_allow_html=True)
         st.write('')
         st.write(msg)
@@ -670,6 +741,12 @@ with tab_res:
 with tab_st:
     who()
     st.markdown(f'#### ④ 추천 거래 전략 — {S["headline"]}')
+    reasons = review_reasons(A)
+    if reasons:
+        st.markdown('**거래 조건을 정하기 전에 확인할 지표**')
+        st.caption('훈련 표본에서 안전도 20 미만인 지표 중 최대 3개입니다. 값과 중앙값은 재무 분석 탭과 같은 단위입니다.')
+        for reason in reasons:
+            st.write(reason)
     st.table(pd.DataFrame(S['terms'], columns=['항목', '제안', '근거']).set_index('항목'))
     st.markdown('**약한 질문 묶음에 맞춘 추가 조치**')
     if S['weak']:
@@ -696,7 +773,8 @@ with tab_rep:
     rep = report_html(E, A, S)
     c1, c2 = st.columns(2)
     c1.download_button('📄 진단 보고서 내려받기 (HTML)', rep.encode('utf-8'), f'거래처진단_{E["name"]}.html', 'text/html', type='primary')
-    c2.caption('내려받은 파일을 브라우저로 열고 맨 위 "인쇄 / PDF로 저장" 버튼을 누르면 PDF로 저장돼요. 한글이 깨지지 않아요.')
+    c2.download_button('진단 보고서 내려받기 (PDF)', pdf_report(rep),
+                       f'거래처진단_{E["name"]}.pdf', 'application/pdf', on_click='ignore')
     allrows = []
     for n_, e_ in st.session_state['companies'].items():
         a_ = analyze(e_)
@@ -759,7 +837,7 @@ with tab_policy:
     import altair as alt
     marks = pd.DataFrame({'컷오프': [0.5, T_Y, T_R], '선': ['0.50 (쓰지 않음)', f'노랑 기준 {risk_pct(T_Y)}', f'빨강 기준 {risk_pct(T_R)}']})
     line = alt.Chart(curve.reset_index()).mark_line().encode(
-        x=alt.X('컷오프:Q', title='컷오프 (모델이 본 부도 위험 ≥ 컷오프면 보류, 0.05 = 5%, 로그 눈금)', scale=alt.Scale(type='log')),
+        x=alt.X('컷오프:Q', title='컷오프 (모델 위험점수 ≥ 컷오프면 보류, 0.05 = 5%, 로그 눈금)', scale=alt.Scale(type='log')),
         # 낮은 컷오프 쪽은 손해가 매우 커서 최댓값 근처가 안 보이므로 아래쪽을 잘라 보여준다 (정확한 값은 아래 캡션)
         y=alt.Y('전부 거래 대비 총이익(만 원):Q', title='전부 거래 대비 총이익 (만 원)',
                 scale=alt.Scale(domain=[-60000, max(5000.0, float(curve.max().iloc[0]) * 1.3)], clamp=True)))
