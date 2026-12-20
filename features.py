@@ -271,25 +271,27 @@ def apply_winsor(R, lims):
 DEFAULT_COST = dict(
     amount=1000,        # 외상 거래 1건 금액 (1,000만 원)
     loss_rate=0.80,     # 상대가 부도나면 못 받는 비율
-    margin=0.10,        # 거래 1건에서 남는 이익률 (거절하면 놓치는 이익)
+    margin=0.10,        # 거래 1건에서 남는 이익률 (거절하면 놓치는 이익). 근거 범위 3%~23.6%(한국은행 2024 기업경영분석:
+                        # 중소기업 매출액영업이익률 3.0% ~ 전산업 매출총이익률 23.6%) 안에서 정한 가정
     yellow_loss_cut=0.50,   # 노란불(선금·담보 요구) 시 부도 손실이 줄어드는 비율
     yellow_churn=0.30,      # 노란불 조건 때문에 거래를 포기하는 정상 거래처 비율
 )
 
 
-def payoff_table(amount, loss_rate, margin, yellow_loss_cut, yellow_churn):
+def payoff_table(amount, loss_rate, margin, yellow_loss_cut, yellow_churn, check_cost=0.0):
     """비용·이익 행렬: (신호등 결정, 실제 결과) -> 거래 1건의 이익(만 원).
 
     실제 결과 0 = 정상, 1 = 부도. 기본값이면
       🟢 거래: 정상 +100(마진)   / 부도 -800(놓친 부도: 외상값 80% 손실)
       🟡 조건부: 정상 +70(30% 이탈) / 부도 -400(선금·담보로 손실 절반)
       🔴 보류: 정상 0(마진 100 기회손실) / 부도 0(손실 800을 피함)
+    check_cost: 🟡일 때 신용보고서 조회비(기본 0, 02 노트북 6-3 민감도에서만 4.9만 원으로 넣어 본다)
     """
     gain = amount * margin
     loss = amount * loss_rate
     return {
         ('green', 0): gain,                       ('green', 1): -loss,
-        ('yellow', 0): gain * (1 - yellow_churn), ('yellow', 1): -loss * (1 - yellow_loss_cut),
+        ('yellow', 0): gain * (1 - yellow_churn) - check_cost, ('yellow', 1): -loss * (1 - yellow_loss_cut) - check_cost,
         ('red', 0): 0.0,                          ('red', 1): 0.0,
     }
 
@@ -357,6 +359,7 @@ if __name__ == '__main__':   # 간단한 자체 점검
     s = np.array([0.1, 0.5, 0.9]); y = np.array([0, 0, 1])
     assert list(decide(s, 0.4, 0.8)) == ['green', 'yellow', 'red']
     assert total_profit(decide(s, 0.4, 0.8), y, **DEFAULT_COST) == 100 + 70 + 0
+    assert np.isclose(payoff_table(**dict(DEFAULT_COST, margin=0.03, check_cost=4.9))[('yellow', 0)], 16.1)
     # 빠른 탐색이 느린 정의(total_profit)와 같은 답을 내는지 무작위로 확인
     rng = np.random.default_rng(0); sc = rng.random(500); yy = (rng.random(500) < sc * 0.1).astype(int)
     p, ty, tr = best_thresholds(sc, yy, **DEFAULT_COST)
