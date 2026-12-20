@@ -1,23 +1,50 @@
-"""거래처 부도 조기경보 — 중소기업 사장님을 위한 외상·어음 거래 판단 도우미 (Streamlit)
+"""거래처 부도 조기경보 시스템 — 중소기업 사장님을 위한 외상·어음 거래 판단 도우미 (Streamlit)
 
 실행: streamlit run app.py
 필요 파일: data/american_bankruptcy.csv, outputs/(02_모델링.ipynb 실행 결과), features.py
+흐름: ① 데이터 입력 → ② 재무 분석 → ③ 신호등 결과 → ④ 거래 전략 → ⑤ 보고서 (탭 사이의 값은 st.session_state로 유지)
 """
+import html
+import io
+from datetime import date
 from pathlib import Path
 
+import altair as alt
 import joblib
 import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 
 import features as F
 
-st.set_page_config(page_title='거래처 부도 조기경보', page_icon='🚦', layout='wide')
+st.set_page_config(page_title='거래처 부도 조기경보 시스템', page_icon='🚦', layout='wide')
 OUT = Path('outputs')
+NAVY, BLUE, GREEN, YELLOW, RED = '#1B2A59', '#3568D4', '#16A34A', '#EAB308', '#DC2626'
 LIGHT = {'green': ('🟢', '거래 진행', '모델 위험도가 낮은 구간이에요. 일반 외상 거래를 해도 좋은 수준이에요.'),
          'yellow': ('🟡', '조건부 거래', '모델 위험도가 중간인 구간이에요. 부도가 확실하다는 뜻이 아니라, '
                     '손실을 줄이도록 선금 일부·담보·보증 또는 외상 한도 축소를 권해요.'),
          'red': ('🔴', '거래 보류', '모델 위험도가 가장 높은 구간이에요. 현금 거래만 하거나 거래를 미루세요.')}
+COLOR = {'green': GREEN, 'yellow': YELLOW, 'red': RED}
+
+# ---------------- 화면 스타일 (카드형 레이아웃) ----------------
+st.markdown(f"""<style>
+.block-container {{padding-top: 2.2rem; max-width: 1200px;}}
+button[data-baseweb="tab"] p {{font-size: 1.02rem; font-weight: 600;}}
+.hero {{background: linear-gradient(135deg, {NAVY} 0%, {BLUE} 100%); color: #fff; padding: 28px 32px; border-radius: 18px; margin-bottom: 14px;}}
+.hero h1 {{color: #fff; margin: 0; font-size: 2.1rem; line-height: 1.25;}}
+.hero p {{color: #DCE5FA; margin: .45rem 0 0; font-size: 1.05rem;}}
+.hero .tag {{display: inline-block; background: rgba(255,255,255,.16); padding: 3px 12px; border-radius: 999px; font-size: .82rem; margin-bottom: 10px;}}
+.card {{background: #fff; border: 1px solid #E3E8F4; border-radius: 14px; padding: 16px 18px; box-shadow: 0 1px 4px rgba(27,42,89,.07); height: 100%;}}
+.card h4 {{margin: .15rem 0 .35rem; color: {NAVY}; font-size: 1.05rem;}}
+.card p {{margin: 0; color: #4B5563; font-size: .92rem;}}
+.step {{font-size: .74rem; font-weight: 800; color: {BLUE}; letter-spacing: .08em;}}
+.pill {{display: inline-block; padding: 2px 11px; border-radius: 999px; font-weight: 700; font-size: .8rem; color: #fff;}}
+.verdict {{border-radius: 18px; padding: 22px 18px; text-align: center;}}
+.verdict .big {{font-size: 2.1rem; font-weight: 800; margin: 4px 0;}}
+.who {{background: #EEF2FA; border-radius: 12px; padding: 10px 16px; margin-bottom: 12px; color: {NAVY};}}
+.small {{font-size: .85rem; color: #6B7280;}}
+</style>""", unsafe_allow_html=True)
 
 
 # ---------------- 0. 비밀번호 ----------------
@@ -32,7 +59,9 @@ def expected_password():
 def check_password():
     if st.session_state.get('ok'):
         return True
-    st.title('🚦 거래처 부도 조기경보')
+    st.markdown('<div class="hero"><span class="tag">AI Business Challenge 2027</span>'
+                '<h1>🚦 거래처 부도 조기경보 시스템</h1>'
+                '<p>재무건전성 분석과 오분류 비용을 활용한 중소기업 외상거래 의사결정 지원 서비스</p></div>', unsafe_allow_html=True)
     pw = st.text_input('비밀번호', type='password')
     if pw:
         if pw == expected_password():
@@ -65,10 +94,11 @@ def load():
 
 art, D, Q = load()
 VA, TE = D[D['구간'] == '판별용'], D[D['구간'] == '최종 검증용']
+TR = D[D['구간'] == '훈련용']
 
 # ---------------- 2. 사이드바: 비용 가정 ----------------
 st.sidebar.header('💰 비용 가정 (내 사업에 맞게)')
-st.sidebar.caption('마진은 근거 범위(3%~23.6%) 안에서 정한 값이고, 외상 금액·손실률·🟡 효과는 근거를 찾지 못한 가정값이에요. 바꾸면 신호등 기준과 정책 비교가 다시 계산돼요.')
+st.sidebar.caption('마진은 근거 범위(3%~23.6%) 안에서 정한 값이고, 외상 금액·손실률·🟡 효과는 근거를 찾지 못한 가정값이에요. 바꾸면 신호등 기준·기대손익·정책 비교가 다시 계산돼요.')
 cost = dict(
     amount=st.sidebar.number_input('외상 거래 1건 금액 (만 원)', 100, 100000, 1000, step=100),
     loss_rate=st.sidebar.slider('상대 부도 시 못 받는 비율', 0.1, 1.0, 0.8, 0.05),
@@ -89,18 +119,30 @@ def thresholds_for(cost_items, col='위험점수'):
 
 
 T_Y, T_R = thresholds_for(tuple(cost.items()))
+TU_Y, TU_R = thresholds_for(tuple(cost.items()), '위험점수_비상장')
+PT = F.payoff_table(**cost)
+
+
 def risk_pct(v):   # 위험점수(0~1)를 % 표기로: 0.0425 -> '4.25%'
     return F.fmt(v * 100) + '%'
-TU_Y, TU_R = thresholds_for(tuple(cost.items()), '위험점수_비상장')
+
+
 st.sidebar.markdown(f'**현재 기준값** (판별용 2010~2013에서 이익 최대)\n\n'
                     f'- 🟡 노랑: 모델이 본 부도 위험 ≥ {risk_pct(T_Y)} (전체 기업 중 위험도 상위 {F.fmt((VA["위험점수"] >= T_Y).mean()*100)}%)\n'
                     f'- 🔴 빨강: 모델이 본 부도 위험 ≥ {risk_pct(T_R)} (전체 기업 중 위험도 상위 {F.fmt((VA["위험점수"] >= T_R).mean()*100)}%)')
 
-
-TR = D[D['구간'] == '훈련용']
 PROFIT_DEFAULT_SHARE = TR.loc[TR['target'] == 1, '흑자여부'].mean() * 100
 _pd = (TE['target'] == 1) & (TE['흑자여부'] == 1)
 PD_N = int(_pd.sum()); PD_HIT = int((F.decide(TE.loc[_pd, '위험점수'].values, T_Y, T_R) != 'green').sum())
+
+# ---------------- 3. 지표 해석 도구 ----------------
+HIGH_BAD = ['비유동장기적합률', '부채비율']   # 높을수록 위험한 지표 (나머지 지표는 낮을수록 위험)
+SHOW = F.FEAT + ['부채비율']                   # 부채비율은 모델 입력이 아닌, 사장님에게 익숙한 참고 지표
+GROUP_OF = {k: q for q, ks in F.QUESTION_GROUPS.items() for k in ks}
+SHORT = {'① 당장 갚을 현금이 있는가': '현금', '② 빚을 버틸 자본이 있는가': '자본', '③ 본업에서 돈을 버는가': '수익',
+         '④ 외상값을 잘 회수하고 매출이 도는가': '회수·회전', '⑤ 회사가 커지는가 줄어드는가': '성장'}
+# 훈련용(1999~2009)에서 정상 기업과 부도 직전 기업의 중앙값 (비교 기준)
+MED = pd.DataFrame({'정상': TR.loc[TR['target'] == 0, SHOW].median(), '부도 직전': TR.loc[TR['target'] == 1, SHOW].median()})
 
 
 def pct(var, v):
@@ -110,9 +152,16 @@ def pct(var, v):
     return float(np.interp(v, Q[var].values, Q.index.values * 100))
 
 
-# 낮을수록 위험한 지표 / 높을수록 위험한 지표
-LOW_BAD = ['유동비율', '당좌비율', '자기자본비율', '총자산순이익률(ROA)', '이익잉여금/총자산', 'EBITDA/총부채', '매출액증가율']
-HIGH_BAD = ['부채비율']          # 모델 입력은 아니고 사장님에게 익숙한 참고 지표
+def safe_pos(var, v):
+    """안전도 위치: 0 = 가장 위험한 쪽, 100 = 가장 안전한 쪽 (지표 방향을 맞춘 훈련용 백분위)."""
+    p = pct(var, v)
+    return 100 - p if (var in HIGH_BAD and pd.notna(p)) else p
+
+
+def status(pos):
+    if pd.isna(pos):
+        return '계산 불가'
+    return '위험 구간' if pos < 20 else ('주의' if pos < 40 else '양호')
 
 
 def explain(row, unlisted=False):
@@ -124,63 +173,284 @@ def explain(row, unlisted=False):
     return contrib[contrib > 0].head(3)
 
 
-def diagnose(row, unlisted=False):
-    m = art['model_unlisted' if unlisted else 'model']
-    s = float(m.predict_proba(row[list(m.feature_names_in_)].to_frame().T.astype(float))[:, 1][0])
-    ty, tr = (TU_Y, TU_R) if unlisted else (T_Y, T_R)
+def analyze(e):
+    """거래처 하나의 판정·위험도·지표 위치·기대손익을 한 번에 계산한다."""
+    r, unl = e['row'], e['unlisted']
+    m = art['model_unlisted' if unl else 'model']; col = '위험점수_비상장' if unl else '위험점수'
+    s = float(m.predict_proba(r[list(m.feature_names_in_)].to_frame().T.astype(float))[:, 1][0])
+    ty, tr = (TU_Y, TU_R) if unl else (T_Y, T_R)
     d = F.decide(np.array([s]), ty, tr)[0]
-    icon, title, msg = LIGHT[d]
-    rank = (VA['위험점수_비상장' if unlisted else '위험점수'] >= s).mean() * 100
-    c1, c2 = st.columns([1, 2])
-    with c1:
-        st.markdown(f'<div style="font-size:72px;text-align:center">{icon}</div>', unsafe_allow_html=True)
-        st.markdown(f'<h3 style="text-align:center">{title}</h3>', unsafe_allow_html=True)
-        st.caption(f'모델이 본 부도 위험 {risk_pct(s)} · 전체 기업 중 위험도 상위 {F.fmt(rank)}% (2010~2013 상장사 기준)')
-        if unlisted:
-            st.caption('시가총액 없이 14개 지표로 진단했어요(시가총액 제외 모델, 판별 성능이 15개 모델보다 낮아요). 두 모델 모두 미국 상장기업 데이터로 학습해서, 실제 비상장기업에서의 성능은 확인되지 않았어요.')
-    with c2:
-        st.write(msg)
-        weak = row['당좌비율'] < 100 or row['자기자본비율'] < 30
-        if row.get('흑자여부', 0) == 1 and (d != 'green' or weak):
-            # 판정에는 반영하지 않는 참고 안내 (규칙을 판정에 넣으면 정상 기업도 많이 노랑이 되어 이익이 줄었음, 02 노트북 7-5)
-            st.warning('**참고: 흑자 기업이에요.** 순이익만 보고 안심하지 마세요. '
-                       f'훈련용(1999~2009) 부도 직전 기업의 {PROFIT_DEFAULT_SHARE:.0f}%가 흑자였어요. '
-                       f'이 기업은 당좌비율 {row["당좌비율"]:,.0f}%, 자기자본비율 {row["자기자본비율"]:,.0f}%예요. '
-                       f'모델은 흑자인데 부도한 기업을 잘 잡지 못해요(최종 검증용 {PD_N}곳 중 {PD_HIT}곳). 이 안내는 판정에 반영되지 않아요.')
-        n_bad = sum((pct(k, row[k]) < 20) if k in LOW_BAD else (pct(k, row[k]) > 80) for k in LOW_BAD + HIGH_BAD)
-        if d == 'green' and (n_bad or row.get('자본잠식', 0) == 1):
-            st.info(f'판정은 초록이지만 아래 표에 위험 구간 지표가 {n_bad}개 있어요'
-                    f'{" (자본잠식 상태)" if row.get("자본잠식", 0) == 1 else ""}. 외상 한도를 작게 시작하세요.')
-        top = explain(row)
-        if len(top):
-            st.markdown('**위험을 가장 많이 올린 지표** (로지스틱 회귀 기준)')
-            for k in top.index:
-                st.markdown(f'- **{k}** {F.fmt(row[k])} → 훈련용 기업 중 하위 {pct(k, row[k]):.0f}% 위치 · {F.QUESTIONS[k]}')
-        pt = F.payoff_table(**cost)
-        st.caption(f'이 판정의 근거 비용: 정상 거래 1건 이익 {pt[("green", 0)]:,.0f}만 원, '
-                   f'부도 거래처에 외상 시 손실 {-pt[("green", 1)]:,.0f}만 원')
-    # 핵심 지표의 위치
-    rows = []
-    for k in LOW_BAD + HIGH_BAD:
-        p = pct(k, row[k])
-        bad = (p < 20) if k in LOW_BAD else (p > 80)
-        if k == '부채비율' and pd.isna(row[k]):
-            rows.append({'지표': '부채비율 (참고)', '값': '-', '전체 기업 중 위치(하위 %)': np.nan,
-                         '상태': '⚠️ 계산 불능: 자기자본 0 이하(자본잠식)', '답하는 질문': '자기 돈 대비 빚이 얼마나 되나'})
-            continue
-        rows.append({'지표': k + (' (참고)' if k in HIGH_BAD else ''), '값': F.fmt(row[k]), '전체 기업 중 위치(하위 %)': p,
-                     '상태': '⚠️ 위험 구간' if bad else '보통',
-                     '답하는 질문': F.QUESTIONS.get(k, '자기 돈 대비 빚이 얼마나 되나 (모델 입력 아님)')})
-    st.dataframe(pd.DataFrame(rows), hide_index=True, width='stretch',
-                 column_config={'전체 기업 중 위치(하위 %)': st.column_config.ProgressColumn(min_value=0, max_value=100, format='%.0f%%')})
+    # 모델 점수는 실제 확률과 딱 맞지 않으므로, 같은 신호등 구간에 든 판별용(2010~2013) 기업의 실제 부도 비율을 기대손익에 쓴다
+    zone = F.decide(VA[col].values, ty, tr) == d
+    if zone.sum() >= 20:
+        p_real = float(VA['target'].values[zone].mean())
+    else:   # 구간이 거의 비면(극단적인 비용 가정) 점수가 가장 비슷한 400곳으로 대신한다
+        p_real = float(VA['target'].values[np.argsort(np.abs(VA[col].values - s))[:400]].mean())
+    ind = []
+    for k in SHOW:
+        v = r.get(k, np.nan)
+        pos = safe_pos(k, v)
+        ind.append({'질문': GROUP_OF.get(k, '② 빚을 버틸 자본이 있는가'), '지표': k + (' (참고)' if k not in F.FEAT else ''),
+                    '값': v, '안전도 위치': pos, '정상 중앙값': MED.loc[k, '정상'], '부도 직전 중앙값': MED.loc[k, '부도 직전'],
+                    '상태': status(pos) if not (k == '부채비율' and pd.isna(v)) else '계산 불능(자본잠식)',
+                    '답하는 질문': F.QUESTIONS.get(k, '자기 돈 대비 빚이 얼마나 되나 (모델 입력 아님)')})
+    ind = pd.DataFrame(ind)
+    model_ind = ind[ind['지표'].isin(F.FEAT)]
+    groups = model_ind.groupby('질문', sort=False)['안전도 위치'].mean().reindex(list(F.QUESTION_GROUPS))
+    ev = {a: (1 - p_real) * PT[(a, 0)] + p_real * PT[(a, 1)] for a in ['green', 'yellow', 'red']}
+    return dict(score=s, decision=d, ty=ty, tr=tr, rank=(VA[col] >= s).mean() * 100, p_real=p_real,
+                top=explain(r, unl), ind=ind, groups=groups, ev=ev,
+                n_bad=int((model_ind['상태'] == '위험 구간').sum()))
 
 
-# ---------------- 3. 화면 ----------------
-st.title('🚦 거래처 부도 조기경보')
-st.caption('외상·어음 거래 전에, 상대 기업의 재무 안정성으로 부도 위험을 보고 거래 조건을 정하세요.')
-tab1, tab2, tab3, tab4 = st.tabs(['① 서비스 소개', '② 거래처 진단', '③ 정책 비교 (비용 시뮬레이션)', '④ 모델 성과와 한계'])
+# ---------------- 4. 거래 전략 (규칙 기반 참고 의견) ----------------
+GROUP_ACTION = {
+    '① 당장 갚을 현금이 있는가': ('결제기한 단축·분할 청구', '단기 지급 여력이 약해요. 대금을 짧은 주기로 나눠 받으면 한 번에 떼일 금액이 줄어요.'),
+    '② 빚을 버틸 자본이 있는가': ('담보·지급보증서·매출채권보험', '자본 완충이 얇아요. 손실을 대신 메워 줄 장치(신용보증기금 매출채권보험 등)를 검토하세요.'),
+    '③ 본업에서 돈을 버는가': ('소량·반복 주문으로 시작', '본업 이익이 약해요. 큰 물량을 한 번에 외상으로 주기보다 작게 시작해 실적을 확인하세요.'),
+    '④ 외상값을 잘 회수하고 매출이 도는가': ('연체 시 출하 중지 조건', '이 회사도 자기 거래처에게서 돈을 늦게 받아요. 계약서에 연체 시 추가 출하를 멈추는 조건을 넣으세요.'),
+    '⑤ 회사가 커지는가 줄어드는가': ('거래 규모 유지·축소', '매출이나 자산이 줄고 있어요. 거래 규모를 늘리지 말고 지금 수준에서 지켜보세요.'),
+}
 
-with tab1:
+
+def strategy(e, a):
+    """판정과 약한 질문 묶음에 따라 거래 조건을 제안한다."""
+    d = a['decision']; r = e['row']
+    cut, amt = cost['yellow_loss_cut'], cost['amount']
+    if d == 'green':
+        caution = a['n_bad'] > 0 or r.get('자본잠식', 0) == 1
+        headline = '일반 외상 거래를 진행하세요' + (' — 다만 한도는 작게 시작하세요' if caution else '')
+        terms = [('결제 조건', '일반 외상 (업계 표준 결제기한)', '모델 위험도가 노랑 기준보다 낮아요.'),
+                 ('외상 한도', f'평소 수준 (거래 1건 {amt:,.0f}만 원 기준)' if not caution else f'평소의 50~70%로 시작 → 3~6개월 결제 이력 확인 후 늘리기',
+                  '위험 구간 지표가 없어요.' if not caution else f'판정은 초록이지만 위험 구간 지표가 {a["n_bad"]}개 있어요.'),
+                 ('담보·보증', '필요 없음', '기대손익상 조건을 거는 비용이 더 커요.'),
+                 ('재점검 주기', '6개월' if caution else '1년 (다음 결산 재무제표가 나오면)', '재무제표가 바뀌면 다시 진단하세요.')]
+    elif d == 'yellow':
+        headline = '조건부로 거래하세요 — 선금·담보로 떼일 금액을 줄이세요'
+        terms = [('선금', f'거래 금액의 30~50% ({amt * 0.3:,.0f}~{amt * 0.5:,.0f}만 원)', f'선금·담보가 손실을 {cut:.0%} 줄인다는 가정(사이드바)으로 기준값을 정했어요.'),
+                 ('담보·보증', '지급보증서 또는 매출채권보험 가입 검토', '부도 시 못 받는 금액을 보전해요.'),
+                 ('외상 한도', '평소의 50% 이하', '한 거래처에 묶이는 돈을 줄여요.'),
+                 ('결제기한', '30일 이내로 단축, 분할 납품·분할 청구', '돈이 묶이는 기간을 줄여요.'),
+                 ('재점검 주기', '분기마다', '노랑은 경계 구간이라 상태가 빨리 바뀔 수 있어요.'),
+                 ('추가 확인', '유료 신용보고서 KR2(14,000원) 조회', '노랑·빨강 거래처만 조회하면 조회비를 아낄 수 있어요.')]
+    else:
+        headline = '외상 거래를 보류하세요 — 현금 거래만 권해요'
+        terms = [('결제 조건', '현금 또는 선금 100%', '모델 위험도가 빨강 기준 이상이에요.'),
+                 ('신규 외상', '중단', f'부도 시 거래 1건에 {-PT[("green", 1)]:,.0f}만 원을 잃어요.'),
+                 ('기존 매출채권', '회수 우선, 추가 출하 보류', '이미 준 외상값부터 지키세요.'),
+                 ('재검토 조건', '정밀 신용보고서 KR1(49,000원) 확인 또는 다음 재무제표에서 개선 확인', '모델은 보조 도구라 최종 판단 전에 한 번 더 확인하세요.'),
+                 ('재점검 주기', '매월', '상태 변화를 빨리 잡아야 해요.')]
+    weak = [(q, *GROUP_ACTION[q]) for q, v in a['groups'].items() if pd.notna(v) and v < 25]
+    notes = []
+    if r.get('흑자여부', 0) == 1 and (d != 'green' or a['n_bad']):
+        notes.append(f'흑자 기업이지만 순이익만 보고 안심하지 마세요. 훈련용 부도 직전 기업의 {PROFIT_DEFAULT_SHARE:.0f}%가 흑자였어요.')
+    if e['unlisted']:
+        notes.append('시가총액 없이 시가총액 제외 모델(14개)로 진단해서 15개 모델보다 덜 정확해요. 유료 보고서로 한 번 더 확인하세요.')
+    return dict(headline=headline, terms=terms, weak=weak, notes=notes)
+
+
+# ---------------- 5. 거래처 목록 (탭 사이에 유지) ----------------
+FIELDS = ['유동자산', '재고자산', '유동부채', '총자산', '총부채', '순매출', '순이익', 'EBITDA', 'EBIT', '이익잉여금', '매출채권', '시가총액']
+PREV_FIELDS = ['총자산', '총부채', '순매출', '매출채권']
+NONNEG = ['유동자산', '재고자산', '유동부채', '총자산', '총부채', '순매출', '매출채권', '시가총액']
+DEFAULTS = dict(zip(FIELDS, [500, 100, 400, 2000, 1500, 1800, 20, 120, 60, -100, 250, 800]))
+EX = pd.read_csv(OUT / 'sample_companies.csv').sample(frac=1, random_state=1)   # 신호등이 섞이게
+EX['이름'] = EX['company_name'] + ' · ' + EX['year'].astype(str) + '년'
+
+
+def validate(v):
+    """입력 금액 점검 -> 오류 문장 목록 (비어 있으면 통과)."""
+    errs = []
+    for k in FIELDS:
+        if k != '시가총액' and pd.isna(v.get(k)):
+            errs.append(f'{k} 값이 비어 있어요.')
+    if errs:
+        return errs
+    errs += [f'{k}은(는) 0 이상이어야 해요.' for k in NONNEG if pd.notna(v.get(k)) and v[k] < 0]
+    if v['총자산'] <= 0:
+        errs.append('총자산은 0보다 커야 해요(대부분 비율의 분모예요).')
+    if v['유동부채'] <= 0:
+        errs.append('유동부채가 0이면 유동비율·당좌비율을 계산할 수 없어요.')
+    if v['재고자산'] > v['유동자산']:
+        errs.append('재고자산은 유동자산의 일부라 유동자산보다 클 수 없어요.')
+    if v['유동자산'] > v['총자산']:
+        errs.append('유동자산은 총자산보다 클 수 없어요.')
+    if v['유동부채'] > v['총부채']:
+        errs.append('유동부채는 총부채의 일부라 총부채보다 클 수 없어요.')
+    return errs
+
+
+def entry_from_amounts(name, vals, prev, source):
+    unl = pd.isna(vals.get('시가총액'))
+    v = {**vals, '매출원가': np.nan}                 # 매출원가는 최종 15개에 쓰지 않는 항목
+    prev_df = pd.DataFrame([{k: prev.get(k, np.nan) for k in PREV_FIELDS}])
+    r = F.apply_winsor(F.make_ratios(pd.DataFrame([v]), prev=prev_df), art['lims']).iloc[0]
+    return dict(name=name, row=r, unlisted=unl, source=source, amounts=vals, prev=prev, truth=None)
+
+
+def entry_from_example(label):
+    c, y = label.split(' · ')[0], int(label.split(' · ')[1][:4])
+    r = D[(D['company_name'] == c) & (D['year'] == y)].iloc[0]
+    if r['target'] == 1:
+        truth = '이 기업은 부도기업으로 분류되었고, 선택한 연도는 그 기업의 마지막(부도 직전) 재무제표 관측연도예요. 실제 파산 신청 연도는 데이터에 없어요.'
+    elif r['status_label'] == 'failed':
+        truth = '이 기업은 부도기업으로 분류되었지만, 선택한 연도는 마지막 재무제표가 아니라서 정답은 0이에요.'
+    else:
+        truth = '이 기업은 데이터 기간(1999~2018)에 부도기업으로 분류되지 않았어요(정답 0).'
+    return dict(name=label, row=r, unlisted=False, source='예시 기업', amounts={k: r[k] for k in FIELDS}, prev={}, truth=truth)
+
+
+def add_entries(entries):
+    for e in entries:
+        st.session_state['companies'][e['name']] = e
+    st.session_state['sel'] = entries[0]['name']
+
+
+if 'companies' not in st.session_state:       # 처음 들어오면 예시 기업 하나로 시작
+    st.session_state['companies'] = {}
+    add_entries([entry_from_example(EX['이름'].iloc[0])])
+
+
+def on_example():
+    add_entries([entry_from_example(st.session_state['ex_pick'])])
+
+
+def on_form():
+    vals = {k: st.session_state[f'in_{k}'] for k in FIELDS}
+    if st.session_state['in_unl']:
+        vals['시가총액'] = np.nan
+    vals = {k: (np.nan if v is None else float(v)) for k, v in vals.items()}
+    prev = {k: (np.nan if st.session_state[f'prev_{k}'] is None else float(st.session_state[f'prev_{k}'])) for k in PREV_FIELDS}
+    errs = validate(vals)
+    st.session_state['form_errs'] = errs
+    if not errs:
+        name = (st.session_state['in_name'] or '').strip() or '직접 입력 거래처'
+        add_entries([entry_from_amounts(name, vals, prev, '직접 입력')])
+
+
+def template_csv():
+    cols = ['거래처명'] + FIELDS + [f'전년_{k}' for k in PREV_FIELDS]
+    rows = [['예시상사', 500, 100, 400, 2000, 1500, 1800, 20, 120, 60, -100, 250, '', 1900, 1400, 1700, 240],
+            ['샘플산업', 900, 150, 300, 3000, 1200, 2600, 180, 320, 240, 600, 300, 1500, 2800, 1100, 2400, 280]]
+    return pd.DataFrame(rows, columns=cols).to_csv(index=False).encode('utf-8-sig')
+
+
+def read_upload(file):
+    """업로드 CSV -> (거래처 목록, 행별 오류 표). 시가총액 칸이 비면 시가총액 제외 모델(14개)로 진단."""
+    raw = file.getvalue()
+    try:
+        df = pd.read_csv(io.BytesIO(raw), encoding='utf-8-sig')
+    except UnicodeDecodeError:
+        df = pd.read_csv(io.BytesIO(raw), encoding='cp949')      # 엑셀에서 저장한 한글 CSV
+    df.columns = [str(c).strip() for c in df.columns]
+    miss = [c for c in ['거래처명'] + [k for k in FIELDS if k != '시가총액'] if c not in df.columns]
+    if miss:
+        return [], pd.DataFrame({'문제': [f'필요한 열이 없어요: {", ".join(miss)} — 양식 CSV를 내려받아 열 이름을 맞춰 주세요.']})
+    entries, bad = [], []
+    for i, row in df.head(300).iterrows():
+        num = lambda k: pd.to_numeric(str(row.get(k, '')).replace(',', ''), errors='coerce') if k in df.columns else np.nan
+        vals = {k: num(k) for k in FIELDS}
+        prev = {k: num(f'전년_{k}') for k in PREV_FIELDS}
+        name = str(row['거래처명']).strip() if pd.notna(row['거래처명']) else f'거래처 {i + 1}'
+        errs = validate(vals)
+        if errs:
+            bad.append({'행': i + 2, '거래처명': name, '문제': ' / '.join(errs)})
+        else:
+            entries.append(entry_from_amounts(name, vals, prev, 'CSV 업로드'))
+    return entries, pd.DataFrame(bad)
+
+
+st.sidebar.divider()
+st.sidebar.selectbox('📌 지금 분석 중인 거래처', list(st.session_state['companies']), key='sel',
+                     help='① 데이터 입력에서 넣은 거래처 목록이에요. 여기서 바꾸면 ②~⑤ 탭이 모두 바뀌어요.')
+E = st.session_state['companies'][st.session_state['sel']]
+A = analyze(E)
+S = strategy(E, A)
+
+
+def who():
+    icon = LIGHT[A['decision']][0]
+    st.markdown(f'<div class="who">📌 <b>{html.escape(E["name"])}</b> · {E["source"]} · {icon} {LIGHT[A["decision"]][1]}'
+                f' · 모델이 본 부도 위험 {risk_pct(A["score"])}'
+                f'{" · 시가총액 제외 모델(14개)" if E["unlisted"] else ""}</div>', unsafe_allow_html=True)
+
+
+def card(step, title, body):
+    return f'<div class="card"><div class="step">{step}</div><h4>{title}</h4><p>{body}</p></div>'
+
+
+# ---------------- 6. 보고서 (자체 완결 HTML, 브라우저에서 인쇄하면 PDF) ----------------
+def report_html(e, a, s):
+    esc = html.escape
+    icon, title, msg = LIGHT[a['decision']]
+    col = COLOR[a['decision']]
+    fmtv = lambda v: '-' if pd.isna(v) else F.fmt(v)
+    grows = ''.join(f'<tr><td>{esc(q)}</td><td>{fmtv(v)}</td><td>{status(v)}</td></tr>' for q, v in a['groups'].items())
+    irows = ''.join(f'<tr><td>{esc(r["질문"][:1])}</td><td>{esc(r["지표"])}</td><td>{fmtv(r["값"])}</td><td>{fmtv(r["안전도 위치"])}</td>'
+                    f'<td>{fmtv(r["정상 중앙값"])}</td><td>{fmtv(r["부도 직전 중앙값"])}</td><td>{esc(r["상태"])}</td></tr>' for _, r in a['ind'].iterrows())
+    top = ''.join(f'<li><b>{esc(k)}</b> {fmtv(e["row"][k])} — {esc(F.QUESTIONS[k])}</li>' for k in a['top'].index) or '<li>위험을 올린 지표가 없어요.</li>'
+    terms = ''.join(f'<tr><td><b>{esc(t)}</b></td><td>{esc(p)}</td><td>{esc(w)}</td></tr>' for t, p, w in s['terms'])
+    weak = ''.join(f'<li><b>{esc(t)}</b> ({esc(q)}) — {esc(w)}</li>' for q, t, w in s['weak']) or '<li>질문 묶음 중 특히 약한 곳은 없어요.</li>'
+    notes = ''.join(f'<li>{esc(n)}</li>' for n in s['notes'])
+    names = {'green': '🟢 일반 외상 거래', 'yellow': '🟡 조건부 거래', 'red': '🔴 거래 보류'}
+    best = max(a['ev'], key=a['ev'].get)
+    evrows = ''.join(f'<tr><td>{names[k]}{" (기대손익 최대)" if k == best else ""}</td><td>{v:+,.0f}</td></tr>' for k, v in a['ev'].items())
+    amts = ''.join(f'<tr><td>{k}</td><td>{fmtv(e["amounts"].get(k))}</td></tr>' for k in FIELDS)
+    return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>거래처 진단 보고서 — {esc(e['name'])}</title>
+<style>
+body{{font-family:"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif;color:#1F2937;max-width:900px;margin:24px auto;padding:0 20px;line-height:1.55}}
+h1{{color:{NAVY};margin-bottom:4px}} h2{{color:{NAVY};border-bottom:2px solid #E3E8F4;padding-bottom:4px;margin-top:28px}}
+.sub{{color:#6B7280}} .verdict{{border-left:10px solid {col};background:#F7F9FD;padding:14px 18px;border-radius:8px}}
+.verdict b{{font-size:1.4rem}} table{{border-collapse:collapse;width:100%;margin:8px 0;font-size:.92rem}}
+th,td{{border:1px solid #D7DEEC;padding:6px 8px;text-align:left}} th{{background:{NAVY};color:#fff}}
+.btn{{background:{BLUE};color:#fff;border:0;padding:8px 16px;border-radius:8px;font-size:1rem;cursor:pointer}}
+.note{{font-size:.85rem;color:#6B7280}} @media print{{.btn{{display:none}} body{{margin:0}}}}
+</style></head><body>
+<button class="btn" onclick="window.print()">인쇄 / PDF로 저장</button>
+<h1>거래처 진단 보고서</h1>
+<div class="sub">{esc(e['name'])} · 입력 방식: {esc(e['source'])} · 작성일 {date.today():%Y-%m-%d} · 거래처 부도 조기경보 시스템</div>
+<h2>1. 판정</h2>
+<div class="verdict"><b>{icon} {title}</b><br>{esc(msg)}<br>
+모델이 본 부도 위험 <b>{risk_pct(a['score'])}</b> · 전체 기업 중 위험도 상위 {F.fmt(a['rank'])}% (2010~2013 상장사 기준) ·
+기준값 노랑 {risk_pct(a['ty'])} / 빨강 {risk_pct(a['tr'])}{' · 시가총액 제외 모델(14개)' if e['unlisted'] else ''}</div>
+<h2>2. 질문 5가지로 본 재무 상태</h2>
+<p class="note">안전도 위치: 0 = 가장 위험한 쪽, 100 = 가장 안전한 쪽 (훈련용 1999~2009 상장사 기준 백분위, 질문 묶음 평균)</p>
+<table><tr><th>질문</th><th>안전도 위치</th><th>상태</th></tr>{grows}</table>
+<h2>3. 위험을 가장 많이 올린 지표 (로지스틱 회귀 기준)</h2><ul>{top}</ul>
+<h2>4. 지표 15개 상세</h2>
+<table><tr><th>질문</th><th>지표</th><th>값</th><th>안전도 위치</th><th>정상 중앙값</th><th>부도 직전 중앙값</th><th>상태</th></tr>{irows}</table>
+<h2>5. 추천 거래 전략</h2>
+<p><b>{esc(s['headline'])}</b></p>
+<table><tr><th>항목</th><th>제안</th><th>근거</th></tr>{terms}</table>
+<p><b>약한 질문 묶음에 맞춘 추가 조치</b></p><ul>{weak}</ul>
+{'<ul>' + notes + '</ul>' if notes else ''}
+<h2>6. 거래 1건 기대손익 (만 원)</h2>
+<p class="note">같은 신호등 구간에 든 판별용(2010~2013) 기업의 실제 부도 비율 {a['p_real']:.1%}를 썼어요. 비용 가정: 외상 {cost['amount']:,.0f}만 원, 손실률 {cost['loss_rate']:.0%}, 마진 {cost['margin']:.0%}, 🟡 손실 감소 {cost['yellow_loss_cut']:.0%}, 🟡 이탈 {cost['yellow_churn']:.0%}</p>
+<table><tr><th>선택</th><th>기대손익</th></tr>{evrows}</table>
+<h2>7. 입력한 재무제표 금액</h2><table><tr><th>항목</th><th>금액</th></tr>{amts}</table>
+<h2>유의사항</h2>
+<ul class="note"><li>미국 상장사(1999~2018) 데이터로 학습한 모델이에요. 한국 중소기업에는 재학습이 필요하고, 비상장기업에서의 성능은 확인되지 않았어요.</li>
+<li>정답은 부도 직전(마지막) 재무제표라는 대리 지표예요. 부도 재현율은 31.58%로, 유료 신용조회를 대신하지 않는 보조 도구예요.</li>
+<li>거래 전략은 판정과 약한 지표에 따른 규칙 기반 참고 의견이에요. 최종 결정은 거래 이력·현장 정보와 함께 내리세요.</li></ul>
+</body></html>"""
+
+
+# ---------------- 7. 화면 ----------------
+st.markdown('<div class="hero"><span class="tag">AI Business Challenge 2027 · 경영학과 202543177 문지현</span>'
+            '<h1>🚦 거래처 부도 조기경보 시스템</h1>'
+            '<p>외상·어음 거래 전에, 거래처 재무제표로 부도 위험을 보고 거래 조건까지 정하세요.</p></div>', unsafe_allow_html=True)
+tab0, tab_in, tab_an, tab_res, tab_st, tab_rep, tab_policy, tab_perf = st.tabs(
+    ['🏠 서비스 소개', '① 데이터 입력', '② 재무 분석', '③ 신호등 결과', '④ 거래 전략', '⑤ 보고서', '📊 정책 비교', '📈 모델 성과와 한계'])
+
+with tab0:
+    c = st.columns(5)
+    for col_, (stp, t, b) in zip(c, [('STEP 01', '데이터 입력', '예시 기업, 직접 입력, CSV 업로드 중 편한 방법으로 거래처를 넣어요.'),
+                                    ('STEP 02', '재무 분석', '질문 5가지·지표 15개를 정상 기업, 부도 직전 기업과 비교해요.'),
+                                    ('STEP 03', '신호등 결과', '🟢 거래 / 🟡 조건부 / 🔴 보류와 거래 1건 기대손익을 봐요.'),
+                                    ('STEP 04', '거래 전략', '선금·담보·한도·결제기한·재점검 주기를 추천받아요.'),
+                                    ('STEP 05', '보고서', '분석과 전략을 보고서로 내려받아 공유·인쇄해요.')]):
+        col_.markdown(card(stp, t, b), unsafe_allow_html=True)
+    st.write('')
     st.subheader('왜 필요한가')
     st.markdown("""
 - 중소기업은 납품 후 대금을 나중에 받는 **외상·어음 거래**가 많아요. 외상은 사실상 상대에게 **돈을 빌려주는 것**이에요.
@@ -191,8 +461,8 @@ with tab1:
 **내 사업의 비용 가정**(외상 금액, 마진, 손실률)에 맞춰 🟢 거래 / 🟡 조건부 / 🔴 보류 를 권해요.
 """)
     c = st.columns(3)
-    for col, k in zip(c, ['green', 'yellow', 'red']):
-        col.info(f'{LIGHT[k][0]} **{LIGHT[k][1]}**\n\n{LIGHT[k][2]}')
+    for col_, k in zip(c, ['green', 'yellow', 'red']):
+        col_.markdown(f'<div class="card"><h4>{LIGHT[k][0]} {LIGHT[k][1]}</h4><p>{LIGHT[k][2]}</p></div>', unsafe_allow_html=True)
     st.subheader('외상 전에 확인할 질문과 지표')
     st.markdown(F.rowspan_table(['질문', '지표', '이 지표가 답하는 것'],
                                 [(q, [[k, F.QUESTIONS[k]] for k in ks]) for q, ks in F.QUESTION_GROUPS.items()]),
@@ -200,49 +470,245 @@ with tab1:
     st.subheader('어떻게 만들었나')
     st.markdown(f"""
 - 데이터: 미국 NYSE·NASDAQ 상장사 8,971곳, 1999~2018년 재무제표 78,682건 (Kaggle *US Company Bankruptcy Prediction*, CC0)
-- 정답: **부도 직전 재무 상태** (부도 기업이 낸 마지막 재무제표 = 1). 원본 라벨이 기업의 모든 연도에 붙어 있던 문제를 직접 고쳤어요. 실제 파산 신청 연도는 파일에 없어 '대리 지표'예요.
+- 정답: **부도 직전(마지막) 재무제표** (부도 기업이 낸 마지막 재무제표 = 1). 원본 라벨이 기업의 모든 연도에 붙어 있던 문제를 직접 고쳤어요. 실제 파산 신청 연도는 파일에 없어 '대리 지표'예요.
 - 입력: 외상 전에 확인할 **질문 5가지**에 답하는 공식 재무지표 15개 (한국은행 기업경영분석 11개 + Altman 3개 + Beaver 1개)
-- 검증: 훈련용(1999~2009)으로 학습 → 판별용(2010~2013)으로 모델·기준값 선택 → 최종 검증용(2014~2018)으로 한 번만 확인
+- 검증: 6:2:2 목표로 연도 단위 시간순 분할 — 훈련용(1999~2009)으로 학습 → 판별용(2010~2013)으로 모델·기준값 선택 → 최종 검증용(2014~2018)으로 한 번만 확인
 - 최종 모델: **{art['final_name']}**, 기준값은 오분류 비용(못 받는 손실 vs 놓친 이익)으로 정함
 """)
 
-with tab2:
-    mode = st.radio('진단 방법', ['예시 기업 고르기', '재무제표 숫자 직접 입력'], horizontal=True)
+with tab_in:
+    st.markdown('#### ① 분석할 거래처를 넣어 주세요')
+    st.caption('넣은 거래처는 사이드바의 "지금 분석 중인 거래처" 목록에 쌓이고, ②~⑤ 탭에서 이어서 볼 수 있어요.')
+    mode = st.radio('입력 방법', ['예시 기업 고르기', '재무제표 직접 입력', 'CSV 파일 업로드 (여러 거래처)'], horizontal=True)
     if mode == '예시 기업 고르기':
-        ex = pd.read_csv(OUT / 'sample_companies.csv').sample(frac=1, random_state=1)   # 신호등이 섞이게
-        ex['이름'] = ex['company_name'] + ' · ' + ex['year'].astype(str) + '년'
-        pick = st.selectbox('거래처 (기업명은 데이터에서 익명 처리됨, 2014~2018 최종 검증용 기업)', ex['이름'])
-        r = D[(D['company_name'] == pick.split(' · ')[0]) & (D['year'] == int(pick.split(' · ')[1][:4]))].iloc[0]
-        diagnose(r)
-        with st.expander('정답 확인 (시연용)'):
-            if r['target'] == 1:
-                st.write('이 기업은 **부도기업**으로 분류되었고, 선택한 연도는 그 기업의 **마지막(부도 직전) 재무제표** 관측연도예요. '
-                         '실제 파산 신청 연도는 데이터에 없어요.')
-            elif r['status_label'] == 'failed':
-                st.write('이 기업은 부도기업으로 분류되었지만, 선택한 연도는 마지막 재무제표가 아니라서 정답은 **0**이에요.')
-            else:
-                st.write('이 기업은 데이터 기간(1999~2018)에 부도기업으로 분류되지 **않았어요**(정답 0).')
+        st.selectbox('거래처 (기업명은 데이터에서 익명 처리됨, 2014~2018 최종 검증용 기업)', EX['이름'], key='ex_pick',
+                     index=None, placeholder='예시 기업을 고르면 바로 분석 대상에 들어가요', on_change=on_example)
+        st.caption('실제 부도기업의 마지막 재무제표가 섞여 있어요. 결과는 ③ 신호등 결과 탭의 "정답 확인"에서 볼 수 있어요.')
+    elif mode == '재무제표 직접 입력':
+        with st.form('direct'):
+            st.text_input('거래처 이름', value='우리 거래처', key='in_name')
+            st.caption('같은 단위(예: 백만 원)로 입력하세요. 순이익·EBITDA·EBIT·이익잉여금은 음수도 돼요.')
+            st.checkbox('시가총액을 몰라요 → 시가총액 제외 모델(14개 지표)로 진단', key='in_unl',
+                        help='상장사가 아니거나 시가총액을 모를 때 써요. 두 모델 모두 미국 상장기업 데이터로 학습해서, 실제 비상장기업에서의 성능은 확인되지 않았어요.')
+            st.markdown('**올해 재무제표**')
+            cols = st.columns(4)
+            for i, k in enumerate(FIELDS):
+                cols[i % 4].number_input(k, value=float(DEFAULTS[k]), key=f'in_{k}')
+            st.markdown('**전년 재무제표 (선택)** — 평균 총자산·평균 매출채권, 매출액·총자산 증가율 계산에 써요. 비우면 훈련용 중앙값으로 채워요.')
+            pc = st.columns(4)
+            for i, k in enumerate(PREV_FIELDS):
+                pc[i % 4].number_input(f'전년 {k}', value=None, key=f'prev_{k}')
+            st.form_submit_button('🔍 이 거래처 분석하기', type='primary', on_click=on_form)
+        for msg in st.session_state.get('form_errs', []):
+            st.error(msg)
+        if st.session_state.get('form_errs') == []:
+            st.success(f'"{E["name"]}" 분석을 마쳤어요. ② 재무 분석 → ③ 신호등 결과 탭으로 넘어가세요.')
     else:
-        st.caption('같은 단위(예: 백만 원)로 입력하세요. 전년 값을 비워 두면 평균·증가율이 필요한 지표는 훈련용 중앙값으로 채워요.')
-        unlisted = st.checkbox('시가총액을 몰라요 → 시가총액 제외 모델(14개 지표)로 진단', value=False,
-                               help='상장사가 아니거나 시가총액을 모를 때 써요. 두 모델 모두 미국 상장기업 데이터로 학습해서, 실제 비상장기업에서의 성능은 확인되지 않았어요.')
-        st.markdown('**올해 재무제표**')
-        cols = st.columns(4)
-        fields = ['유동자산', '재고자산', '유동부채', '총자산', '총부채', '순매출', '순이익', 'EBITDA', 'EBIT',
-                  '이익잉여금', '매출채권'] + ([] if unlisted else ['시가총액'])
-        defaults = [500, 100, 400, 2000, 1500, 1800, 20, 120, 60, -100, 250, 800]
-        vals = {f: cols[i % 4].number_input(f, value=float(v)) for i, (f, v) in enumerate(zip(fields, defaults))}
-        vals['매출원가'] = np.nan                      # 최종 15개에는 쓰지 않는 항목
-        if unlisted:
-            vals['시가총액'] = np.nan
-        st.markdown('**전년 재무제표 (선택)** — 평균 총자산·평균 매출채권, 매출액·총자산 증가율 계산에 써요')
-        pc = st.columns(4)
-        prev = {f: pc[i % 4].number_input(f'전년 {f}', value=None) for i, f in enumerate(['총자산', '총부채', '순매출', '매출채권'])}
-        prev = pd.DataFrame([{k: (np.nan if v is None else float(v)) for k, v in prev.items()}])
-        r = F.apply_winsor(F.make_ratios(pd.DataFrame([vals]), prev=prev), art['lims']).iloc[0]
-        diagnose(r, unlisted=unlisted)
+        c1, c2 = st.columns([2, 1])
+        c1.markdown('양식 CSV에 거래처를 한 줄씩 적어 올리면 한 번에 진단해요. **시가총액 칸을 비우면** 그 거래처는 시가총액 제외 모델(14개)로 진단하고, '
+                    '`전년_` 열은 비워도 돼요. 최대 300행.')
+        c2.download_button('📥 양식 CSV 내려받기', template_csv(), '거래처_입력양식.csv', 'text/csv')
+        up = st.file_uploader('CSV 파일 올리기 (UTF-8 또는 엑셀에서 저장한 CSV)', type=['csv'])
+        if up is not None:
+            ents, bad = read_upload(up)
+            if len(bad):
+                st.warning(f'{len(bad)}개 행은 값에 문제가 있어 빼고 진단해요.')
+                st.dataframe(bad, hide_index=True, width='stretch')
+            if ents:
+                res = []
+                for e_ in ents:
+                    a_ = analyze(e_)
+                    res.append({'거래처명': e_['name'], '판정': LIGHT[a_['decision']][0] + ' ' + LIGHT[a_['decision']][1],
+                                '모델이 본 부도 위험(%)': a_['score'] * 100, '위험도 상위(%)': a_['rank'],
+                                '모델': '시가총액 제외(14개)' if e_['unlisted'] else '최종 15개', '위험 구간 지표 수': a_['n_bad']})
+                res = pd.DataFrame(res)
+                k1, k2, k3, k4 = st.columns(4)
+                k1.metric('진단한 거래처', f'{len(res)}곳')
+                for kk, (lab, key) in zip([k2, k3, k4], [('🟢 거래', '거래 진행'), ('🟡 조건부', '조건부 거래'), ('🔴 보류', '거래 보류')]):
+                    kk.metric(lab, f'{res["판정"].str.contains(key).sum()}곳')
+                st.dataframe(res.sort_values('모델이 본 부도 위험(%)', ascending=False), hide_index=True, width='stretch',
+                             column_config={'모델이 본 부도 위험(%)': st.column_config.NumberColumn(format='%.2f'),
+                                            '위험도 상위(%)': st.column_config.NumberColumn(format='%.1f')})
+                b1, b2 = st.columns(2)
+                b1.button('➕ 이 거래처들을 분석 목록에 추가', type='primary', on_click=add_entries, args=(ents,))
+                b2.download_button('📥 일괄 진단 결과 CSV', res.to_csv(index=False).encode('utf-8-sig'), '일괄_진단결과.csv', 'text/csv')
+    st.divider()
+    st.markdown('**지금 분석 목록**')
+    lst = pd.DataFrame([{'거래처': n, '입력 방식': e_['source'], '시가총액': '없음(14개 모델)' if e_['unlisted'] else '있음'}
+                        for n, e_ in st.session_state['companies'].items()])
+    st.dataframe(lst, hide_index=True, width='stretch')
+    st.info('다음 단계 → **② 재무 분석** 탭에서 질문 5가지로 재무 상태를 보고, **③ 신호등 결과** 탭에서 판정을 확인하세요.')
 
-with tab3:
+with tab_an:
+    who()
+    st.markdown('#### ② 질문 5가지로 본 재무 상태')
+    g = A['groups']
+    gc = st.columns(5)
+    for col_, (q, v) in zip(gc, g.items()):
+        stt = status(v); clr = {'위험 구간': RED, '주의': YELLOW, '양호': GREEN}.get(stt, '#9CA3AF')
+        col_.markdown(f'<div class="card"><div class="step">{q[:1]} {SHORT[q]}</div><h4>{q[2:]}</h4>'
+                      f'<p><span class="pill" style="background:{clr}">{stt}</span> 안전도 {"-" if pd.isna(v) else F.fmt(v)}</p></div>',
+                      unsafe_allow_html=True)
+    st.caption('안전도 위치: 0 = 가장 위험한 쪽, 100 = 가장 안전한 쪽 (훈련용 1999~2009 상장사 기준 백분위, 질문 묶음 평균). 20 미만이면 위험 구간.')
+    c1, c2 = st.columns([1, 1.3])
+    with c1:
+        # 레이더 차트: 이 거래처 vs 정상 기업 중앙값 vs 부도 직전 중앙값
+        ref = {lab: pd.Series({k: safe_pos(k, MED.loc[k, col_]) for k in F.FEAT}).groupby(GROUP_OF).mean().reindex(list(F.QUESTION_GROUPS))
+               for lab, col_ in [('정상 기업 중앙값', '정상'), ('부도 직전 중앙값', '부도 직전')]}
+        theta = [SHORT[q] for q in F.QUESTION_GROUPS] + [SHORT[list(F.QUESTION_GROUPS)[0]]]
+        fig = go.Figure()
+        for lab, vals, clr in [('정상 기업 중앙값', ref['정상 기업 중앙값'], GREEN), ('부도 직전 중앙값', ref['부도 직전 중앙값'], RED),
+                               ('이 거래처', g, NAVY)]:
+            v = list(vals.fillna(50)) + [vals.fillna(50).iloc[0]]
+            fig.add_trace(go.Scatterpolar(r=v, theta=theta, name=lab, line=dict(color=clr, width=3 if lab == '이 거래처' else 1.5),
+                                          fill='toself' if lab == '이 거래처' else None, opacity=.85,
+                                          hovertemplate='%{theta}: 안전도 %{r:.0f}<extra>' + lab + '</extra>'))
+        fig.update_layout(polar=dict(radialaxis=dict(range=[0, 100], tickfont=dict(size=10))), height=380,
+                          margin=dict(t=30, b=30, l=40, r=40), legend=dict(orientation='h', y=-0.12))
+        st.plotly_chart(fig, config={'displayModeBar': False})
+    with c2:
+        st.markdown('**위험을 가장 많이 올린 지표** (로지스틱 회귀 기준)')
+        if len(A['top']):
+            for k in A['top'].index:
+                st.markdown(f'- **{k}** {F.fmt(E["row"][k])} → 안전도 위치 {F.fmt(safe_pos(k, E["row"][k]))} · {F.QUESTIONS[k]}')
+        else:
+            st.markdown('- 위험을 올린 지표가 없어요.')
+        weak = [q for q, v in g.items() if pd.notna(v) and v < 25]
+        st.markdown('**한 줄 요약**')
+        st.info(('가장 약한 곳: ' + ', '.join(SHORT[q] for q in weak) + '. ④ 거래 전략 탭에서 맞춤 조치를 확인하세요.') if weak
+                else '질문 5가지 중 특히 약한 곳은 없어요.')
+    st.markdown('#### 지표 15개 위치 — 점에 마우스를 올리면 값이 보여요')
+    ind = A['ind'][A['ind']['안전도 위치'].notna()].copy()
+    order = list(ind['지표'])
+    long = pd.concat([
+        pd.DataFrame({'지표': ind['지표'], '질문': ind['질문'], '구분': '이 거래처', '안전도': ind['안전도 위치'], '값': ind['값'].map(F.fmt)}),
+        pd.DataFrame({'지표': ind['지표'], '질문': ind['질문'], '구분': '정상 기업 중앙값',
+                      '안전도': [safe_pos(k.replace(' (참고)', ''), v) for k, v in zip(ind['지표'], ind['정상 중앙값'])], '값': ind['정상 중앙값'].map(F.fmt)}),
+        pd.DataFrame({'지표': ind['지표'], '질문': ind['질문'], '구분': '부도 직전 중앙값',
+                      '안전도': [safe_pos(k.replace(' (참고)', ''), v) for k, v in zip(ind['지표'], ind['부도 직전 중앙값'])], '값': ind['부도 직전 중앙값'].map(F.fmt)})])
+    band = alt.Chart(pd.DataFrame({'x': [0], 'x2': [20]})).mark_rect(color=RED, opacity=.08).encode(x='x:Q', x2='x2:Q')
+    pts = alt.Chart(long).mark_point(filled=True, opacity=.95).encode(
+        y=alt.Y('지표:N', sort=order, title=None, axis=alt.Axis(labelLimit=220)),
+        x=alt.X('안전도:Q', scale=alt.Scale(domain=[0, 100]), title='안전도 위치 (0 = 가장 위험한 쪽 · 100 = 가장 안전한 쪽, 빨간 띠 = 위험 구간)'),
+        color=alt.Color('구분:N', scale=alt.Scale(domain=['이 거래처', '정상 기업 중앙값', '부도 직전 중앙값'], range=[NAVY, GREEN, RED]), legend=alt.Legend(orient='top', title=None)),
+        shape=alt.Shape('구분:N', scale=alt.Scale(domain=['이 거래처', '정상 기업 중앙값', '부도 직전 중앙값'], range=['circle', 'triangle-up', 'diamond']), legend=None),
+        size=alt.condition(alt.datum.구분 == '이 거래처', alt.value(260), alt.value(90)),
+        tooltip=['지표', '질문', '구분', '값', alt.Tooltip('안전도:Q', format='.0f')])
+    st.altair_chart((band + pts).properties(height=32 * len(order)), width='stretch')
+    with st.expander('지표 표로 보기'):
+        st.dataframe(A['ind'].drop(columns=['답하는 질문']), hide_index=True, width='stretch',
+                     column_config={'안전도 위치': st.column_config.ProgressColumn(min_value=0, max_value=100, format='%.0f'),
+                                    '값': st.column_config.NumberColumn(format='%.2f'),
+                                    '정상 중앙값': st.column_config.NumberColumn(format='%.2f'),
+                                    '부도 직전 중앙값': st.column_config.NumberColumn(format='%.2f')})
+    if E['unlisted']:
+        st.caption('시가총액/총부채는 시가총액을 입력하지 않아 계산하지 않았어요.')
+
+with tab_res:
+    who()
+    d = A['decision']; icon, title, msg = LIGHT[d]
+    c1, c2 = st.columns([1, 1.4])
+    with c1:
+        fg = '#1F2937' if d == 'yellow' else '#fff'
+        st.markdown(f'<div class="verdict" style="background:{COLOR[d]};color:{fg}"><div style="font-size:3.2rem">{icon}</div>'
+                    f'<div class="big">{title}</div><div>모델이 본 부도 위험 <b>{risk_pct(A["score"])}</b></div>'
+                    f'<div>전체 기업 중 위험도 상위 {F.fmt(A["rank"])}%</div></div>', unsafe_allow_html=True)
+        st.write('')
+        st.write(msg)
+    with c2:
+        mx = max(A['tr'] * 100 * 3, A['score'] * 100 * 1.25, 15)
+        fig = go.Figure(go.Indicator(
+            mode='gauge+number', value=A['score'] * 100, number={'suffix': '%', 'valueformat': '.2f'},
+            title={'text': f'위험점수 게이지 — 노랑 {risk_pct(A["ty"])} · 빨강 {risk_pct(A["tr"])}', 'font': {'size': 15}},
+            gauge={'axis': {'range': [0, mx]}, 'bar': {'color': NAVY, 'thickness': 0.28},
+                   'steps': [{'range': [0, A['ty'] * 100], 'color': '#DCFCE7'}, {'range': [A['ty'] * 100, A['tr'] * 100], 'color': '#FEF08A'},
+                             {'range': [A['tr'] * 100, mx], 'color': '#FEE2E2'}],
+                   'threshold': {'line': {'color': RED, 'width': 3}, 'value': A['tr'] * 100}}))
+        fig.update_layout(height=290, margin=dict(t=60, b=10, l=30, r=30))
+        st.plotly_chart(fig, config={'displayModeBar': False})
+    if E['unlisted']:
+        st.caption('시가총액 없이 14개 지표로 진단했어요(시가총액 제외 모델, 판별 성능이 15개 모델보다 낮아요). 두 모델 모두 미국 상장기업 데이터로 학습해서, 실제 비상장기업에서의 성능은 확인되지 않았어요.')
+    if E['row'].get('흑자여부', 0) == 1 and (d != 'green' or A['n_bad']):
+        # 판정에는 반영하지 않는 참고 안내 (규칙을 판정에 넣으면 정상 기업도 많이 노랑이 되어 이익이 줄었음, 02 노트북 7-5)
+        st.warning('**참고: 흑자 기업이에요.** 순이익만 보고 안심하지 마세요. '
+                   f'훈련용(1999~2009) 부도 직전 기업의 {PROFIT_DEFAULT_SHARE:.0f}%가 흑자였어요. '
+                   f'모델은 흑자인데 부도한 기업을 잘 잡지 못해요(최종 검증용 {PD_N}곳 중 {PD_HIT}곳). 이 안내는 판정에 반영되지 않아요.')
+    if d == 'green' and (A['n_bad'] or E['row'].get('자본잠식', 0) == 1):
+        st.info(f'판정은 초록이지만 위험 구간 지표가 {A["n_bad"]}개 있어요'
+                f'{" (자본잠식 상태)" if E["row"].get("자본잠식", 0) == 1 else ""}. 외상 한도를 작게 시작하세요.')
+
+    st.markdown('#### 거래 1건 기대손익 — 사이드바 비용 가정을 바꾸면 바로 다시 계산돼요')
+    gain, loss = PT[('green', 0)], -PT[('green', 1)]
+    be_gr = gain / (gain + loss)                                         # 거래 vs 보류 손익분기 부도 확률
+    y0, y1 = PT[('yellow', 0)], PT[('yellow', 1)]
+    be_gy = (gain - y0) / ((gain - y0) + (y1 + loss)) if (gain - y0) + (y1 + loss) > 0 else np.nan   # 거래 vs 조건부
+    ev = A['ev']; best = max(ev, key=ev.get)
+    names = {'green': '🟢 일반 외상', 'yellow': '🟡 조건부', 'red': '🔴 보류'}
+    m1, m2, m3, m4 = st.columns(4)
+    for mm, k in zip([m1, m2, m3], ['green', 'yellow', 'red']):
+        mm.metric(names[k] + (' ★' if k == best else ''), f'{ev[k]:+,.0f}만 원')
+    m4.metric('같은 신호등 구간의 실제 부도 비율', f'{A["p_real"]:.1%}', help='모델 점수는 실제 확률과 딱 맞지 않아서, 같은 신호등 구간에 든 판별용(2010~2013) 기업의 실제 부도 비율을 써요.')
+    pgrid = np.linspace(0, max(0.3, A['p_real'] * 1.5), 61)
+    evc = pd.DataFrame({'부도 확률': np.r_[pgrid, pgrid, pgrid],
+                        '선택': np.repeat([names['green'], names['yellow'], names['red']], len(pgrid)),
+                        '기대손익(만 원)': np.r_[[(1 - p) * PT[('green', 0)] + p * PT[('green', 1)] for p in pgrid],
+                                              [(1 - p) * y0 + p * y1 for p in pgrid], [0.0] * len(pgrid)]})
+    lines = alt.Chart(evc).mark_line(strokeWidth=3).encode(
+        x=alt.X('부도 확률:Q', axis=alt.Axis(format='%'), title='거래처의 실제 부도 확률'), y=alt.Y('기대손익(만 원):Q'),
+        color=alt.Color('선택:N', scale=alt.Scale(domain=list(names.values()), range=[GREEN, YELLOW, RED]), legend=alt.Legend(orient='top', title=None)),
+        tooltip=['선택', alt.Tooltip('부도 확률:Q', format='.1%'), alt.Tooltip('기대손익(만 원):Q', format='+,.0f')])
+    now = alt.Chart(pd.DataFrame({'p': [A['p_real']]})).mark_rule(color=NAVY, strokeDash=[5, 4], strokeWidth=2).encode(x='p:Q')
+    st.altair_chart((lines + now).properties(height=300), width='stretch')
+    st.caption(f'점선 = 이 거래처(같은 신호등 구간 판별용 기업의 실제 부도 비율 {A["p_real"]:.1%}). 손익분기: 부도 확률이 '
+               f'{be_gr:.1%}를 넘으면 외상보다 보류가 낫고'
+               f'{"" if pd.isna(be_gy) else f", {be_gy:.1%}를 넘으면 외상보다 조건부가 나아요"}. '
+               '세 선 중 가장 위에 있는 선택이 그 확률에서 기대손익이 가장 커요.')
+    if E['truth']:
+        with st.expander('정답 확인 (시연용)'):
+            st.write(E['truth'])
+
+with tab_st:
+    who()
+    st.markdown(f'#### ④ 추천 거래 전략 — {S["headline"]}')
+    st.table(pd.DataFrame(S['terms'], columns=['항목', '제안', '근거']).set_index('항목'))
+    st.markdown('**약한 질문 묶음에 맞춘 추가 조치**')
+    if S['weak']:
+        wc = st.columns(len(S['weak']))
+        for col_, (q, t, w) in zip(wc, S['weak']):
+            col_.markdown(card(q[:1] + ' ' + SHORT[q], t, w), unsafe_allow_html=True)
+    else:
+        st.write('질문 5가지 중 특히 약한 곳(안전도 25 미만)은 없어요.')
+    for n in S['notes']:
+        st.warning(n)
+    st.markdown('**선택별 기대손익 비교 (거래 1건, 만 원)**')
+    evdf = pd.DataFrame({'선택': ['🟢 일반 외상', '🟡 조건부 (선금·담보)', '🔴 보류 (현금 거래)'],
+                         '기대손익(만 원)': [A['ev'][k] for k in ['green', 'yellow', 'red']]})
+    st.altair_chart(alt.Chart(evdf).mark_bar(cornerRadiusEnd=4).encode(
+        x=alt.X('기대손익(만 원):Q'), y=alt.Y('선택:N', sort=None, title=None, axis=alt.Axis(labelLimit=260)),
+        color=alt.Color('선택:N', scale=alt.Scale(domain=list(evdf['선택']), range=[GREEN, YELLOW, RED]), legend=None),
+        tooltip=['선택', alt.Tooltip('기대손익(만 원):Q', format='+,.0f')]).properties(height=170), width='stretch')
+    st.caption('전략은 판정과 약한 지표에 따른 **규칙 기반 참고 의견**이에요. 이 도구는 부도 재현율이 31.58%인 보조 도구라, '
+               '최종 결정은 거래 이력·현장 정보·유료 신용조회와 함께 내리세요.')
+
+with tab_rep:
+    who()
+    st.markdown('#### ⑤ 분석 내용과 전략을 보고서로 내려받기')
+    rep = report_html(E, A, S)
+    c1, c2 = st.columns(2)
+    c1.download_button('📄 진단 보고서 내려받기 (HTML)', rep.encode('utf-8'), f'거래처진단_{E["name"]}.html', 'text/html', type='primary')
+    c2.caption('내려받은 파일을 브라우저로 열고 맨 위 "인쇄 / PDF로 저장" 버튼을 누르면 PDF로 저장돼요. 한글이 깨지지 않아요.')
+    allrows = []
+    for n_, e_ in st.session_state['companies'].items():
+        a_ = analyze(e_)
+        allrows.append({'거래처명': n_, '입력 방식': e_['source'], '판정': LIGHT[a_['decision']][1],
+                        '모델이 본 부도 위험(%)': round(a_['score'] * 100, 2), '위험도 상위(%)': round(a_['rank'], 1),
+                        '추천 전략': strategy(e_, a_)['headline']})
+    st.download_button('📥 분석 목록 전체 요약 (CSV)', pd.DataFrame(allrows).to_csv(index=False).encode('utf-8-sig'),
+                       '거래처_진단요약.csv', 'text/csv')
+    st.markdown('**미리보기**')
+    st.iframe(rep, height=720)
+
+with tab_policy:
     st.subheader('같은 비용 가정에서 정책별 총이익 비교 — 최종 검증용(2014~2018) 상장사 전체에 적용했다면')
     st.caption('기준값은 판별용(2010~2013)에서 정하고, 최종 검증용에 그대로 적용했어요. 사이드바 가정을 바꿔 보세요.')
 
@@ -334,7 +800,7 @@ with tab3:
         width='stretch')
     st.caption('초록일수록 AI 신호등이 전부 거래보다 더 벌어요. 떼일 때 손실이 크고 마진이 얇을수록 기준점이 낮아지고 이 도구의 가치가 커져요.')
 
-with tab4:
+with tab_perf:
     pt_now = F.payoff_table(**cost)
     st.subheader('모델 성과 (🟡 노랑 이상 = 경보 = 양성, 기본 비용 가정의 기준값)')
     st.caption('훈련용 1999~2009 · 판별용 2010~2013(모델·기준값 선택) · 최종 검증용 2014~2018(마지막에 한 번만 확인)')
@@ -363,7 +829,7 @@ with tab4:
                           '재현율(노랑 이상)': alarm[d['target'] == 1].mean(), '정밀도(노랑 이상)': d['target'][alarm].mean()})
     st.markdown('**시가총액 제외 시 성능 변화: 최종 15개 vs 시가총액 제외 모델(14개)** (같은 랜덤포레스트 절차, 현재 사이드바 비용 가정의 기준값)')
     st.dataframe(pd.DataFrame(cmp15).pivot(index='모델', columns='구간').map(F.fmt), width='stretch')
-    st.caption('시가총액/총부채를 빼면 ROC-AUC와 정책 이익(③ 탭)이 낮아져요. 두 모델 모두 미국 상장기업 데이터로 학습해서, 실제 비상장기업에서의 성능은 확인되지 않았어요.')
+    st.caption('시가총액/총부채를 빼면 ROC-AUC와 정책 이익(📊 정책 비교 탭)이 낮아져요. 두 모델 모두 미국 상장기업 데이터로 학습해서, 실제 비상장기업에서의 성능은 확인되지 않았어요.')
     if (OUT / 'figures' / '03_ROC_평가구간.png').exists():
         st.image(str(OUT / 'figures' / '03_ROC_평가구간.png'), width=480)
     st.subheader('어떤 지표가 위험을 올리나 (로지스틱 회귀 표준화 계수)')
@@ -375,10 +841,10 @@ with tab4:
 - 정상 기업의 약 68%(전체 기준)는 2018년 전에 데이터가 끝나요(인수합병·상장폐지 등). 일부 부도가 정상에 섞였을 수 있어요.
 - '모델이 본 부도 위험(%)'은 실제 부도 확률과 딱 맞지 않아요(예: 5% 이상 구간의 실제 부도 비율은 약 20%). 그래서 '확률'이 아니라 **순위**로 해석해요.
 - 불균형(부도 0.70%)은 언더샘플링이나 학습 가중치 대신 **비용 기준 컷오프**로 다뤄요. 판별용 비교에서 그쪽 이익이 가장 컸어요(노트북 02 3-3).
-- 비용(외상 금액·손실률·마진·이탈률)은 모두 가정이에요. 마진이 크고 손실률이 낮으면 '전부 거래'보다 못할 수 있어요(③ 탭에서 확인).
+- 비용(외상 금액·손실률·마진·이탈률)은 모두 가정이에요. 마진이 크고 손실률이 낮으면 '전부 거래'보다 못할 수 있어요(📊 정책 비교 탭에서 확인).
 - 정답은 '부도 기업의 마지막 재무제표'예요. 실제 파산 신청 연도는 파일에 없어서 **대리 지표**예요.
 - **흑자인데 부도한 기업**을 잘 잡지 못해요(최종 검증용 {PD_N}곳 중 {PD_HIT}곳, 현재 기준값). 흑자 기업 안내는 참고용이에요.
-- **시가총액/총부채는 상장사만 계산할 수 있어요.** 시가총액 정보가 없는 거래처는 시가총액 제외 모델(14개)로 진단하는데, 판별 성능이 15개 모델보다 낮아요(④ 탭 비교). 두 모델 모두 미국 상장기업 데이터로 학습해서, 실제 비상장기업에서의 성능은 확인되지 않았어요.
+- **시가총액/총부채는 상장사만 계산할 수 있어요.** 시가총액 정보가 없는 거래처는 시가총액 제외 모델(14개)로 진단하는데, 판별 성능이 15개 모델보다 낮아요(📈 모델 성과 탭 비교). 두 모델 모두 미국 상장기업 데이터로 학습해서, 실제 비상장기업에서의 성능은 확인되지 않았어요.
 - 부채비율은 자기자본이 0 이하면 계산할 수 없어 모델 입력에서 뺐고, 화면에는 참고 지표로만 보여요.
 
 **다음 단계**: 한국 기업 사업보고서 + 재무제표 **주석 텍스트**(소송·담보·우발부채, KOSELF 감성사전)를 더해
