@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 195" width="300" role="img" aria-label="hero"><rect x="10" y="178" width="22" height="10" rx="3" fill="#fff" opacity=".85"/><rect x="44" y="178" width="22" height="10" rx="3" fill="#fff" opacity=".85"/><rect x="78" y="178" width="22" height="10" rx="3" fill="#fff" opacity=".85"/><rect x="112" y="178" width="22" height="10" rx="3" fill="#fff" opacity=".85"/><rect x="146" y="178" width="22" height="10" rx="3" fill="#fff" opacity=".85"/><rect x="180" y="178" width="22" height="10" rx="3" fill="#fff" opacity=".85"/><rect x="214" y="178" width="22" height="10" rx="3" fill="#fff" opacity=".85"/><rect x="248" y="178" width="22" height="10" rx="3" fill="#fff" opacity=".85"/><rect x="262" y="40" width="8" height="140" rx="3" fill="#CBD5E1"/><rect x="246" y="14" width="40" height="88" rx="10" fill="#1F2937"/><circle cx="266" cy="32" r="9" fill="#4B5563"/><circle cx="266" cy="58" r="9" fill="#4B5563"/><circle cx="266" cy="84" r="10" fill="#22C55E"/><circle cx="266" cy="84" r="15" fill="#22C55E" opacity=".25"/><g transform="translate(20,10) scale(1.0)">
+  <polygon points="52,52 64,22 82,46" fill="#F48FB1" stroke="#C2185B" stroke-width="3" stroke-linejoin="round"/>
+  <polygon points="148,52 136,22 118,46" fill="#F48FB1" stroke="#C2185B" stroke-width="3" stroke-linejoin="round"/>
+  <rect x="58" y="128" width="20" height="26" rx="8" fill="#F48FB1" stroke="#C2185B" stroke-width="3"/>
+  <rect x="122" y="128" width="20" height="26" rx="8" fill="#F48FB1" stroke="#C2185B" stroke-width="3"/>
+  <ellipse cx="100" cy="96" rx="68" ry="54" fill="#F9B4CF" stroke="#C2185B" stroke-width="3"/>
+  <rect x="86" y="44" width="28" height="6" rx="3" fill="#C2185B" opacity=".55"/>
+  <circle cx="78" cy="86" r="6.5" fill="#3B2A3A"/><circle cx="80" cy="84" r="2" fill="#fff"/>
+  <circle cx="122" cy="86" r="6.5" fill="#3B2A3A"/><circle cx="124" cy="84" r="2" fill="#fff"/>
+  <circle cx="62" cy="104" r="8" fill="#FF7EB0" opacity=".45"/><circle cx="138" cy="104" r="8" fill="#FF7EB0" opacity=".45"/>
+  <ellipse cx="100" cy="108" rx="21" ry="14" fill="#F48FB1" stroke="#C2185B" stroke-width="2.5"/>
+  <ellipse cx="93" cy="108" rx="3.5" ry="5" fill="#C2185B"/><ellipse cx="107" cy="108" rx="3.5" ry="5" fill="#C2185B"/>
+  <circle cx="58" cy="128" r="12" fill="#FBBF24" stroke="#B45309" stroke-width="2.5"/>
+  <text x="58" y="133" font-size="13" font-weight="800" text-anchor="middle" fill="#92400E">₩</text>
+  
+</g><g transform="translate(170,92) scale(0.9)"><path d="M0,0 L30,-8 L60,0 L60,26 C60,48 30,62 30,62 C30,62 0,48 0,26 Z" fill="#3568D4" stroke="#1B2A59" stroke-width="3"/><path d="M16,26 L27,37 L45,16" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></g></svg>

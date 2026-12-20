@@ -237,7 +237,7 @@ def thresholds(stamp, name, cost_items, _va_s, _va_y):
 
 
 def active(cost):
-    """⑮ 신호등 결과에 쓸 내 모델. 학습 전이면 None (우리 추천 모델을 쓴다)."""
+    """⑭ 신호등 결과에 쓸 내 모델. 학습 전이면 None (우리 추천 모델을 쓴다)."""
     R = st.session_state.get('b_result')
     if not R or not R['models']:
         return None
@@ -651,9 +651,9 @@ def step_results(cost, ref):
             chart(fig)
         st.caption(note)
     st.divider()
-    st.selectbox('⑮ 신호등 결과에서 함께 볼 내 모델', list(R['models']), index=list(R['models']).index(best), key='b_pick',
+    st.selectbox('⑭ 신호등 결과에서 함께 볼 내 모델', list(R['models']), index=list(R['models']).index(best), key='b_pick',
                  help='기본은 판별용 이익이 가장 큰 모델이에요(우리 방법과 같은 선택 기준).')
-    st.success('⑮ 신호등 결과에서 추천 모델과 이 모델의 판정을 나란히 보고, 이 모델 기준 전략·보고서도 내려받을 수 있어요.')
+    st.success('⑭ 신호등 결과에서 추천 모델과 이 모델의 판정을 나란히 보고, 이 모델 기준 전략·보고서도 내려받을 수 있어요.')
 
 
 def step_policy(base, token, cost):
@@ -695,3 +695,37 @@ def step_policy(base, token, cost):
     fig.update_layout(height=380, xaxis_title='컷오프 (위험점수, %)', yaxis_title='전부 거래 대비 총이익(만 원)', xaxis_type='log')
     chart(fig)
     st.caption('놓친 부도 1건의 손실이 잘못 막은 정상 1건의 기회손실보다 훨씬 커서, 이익이 가장 큰 컷오프는 0.50보다 훨씬 낮아요. 사이드바 비용을 바꾸면 기준값이 다시 계산돼요.')
+
+
+def final_compare(cost, ref):
+    """⑪ 최종 검증용: 내가 학습한 모델과 저장된 우리 최종 모델을 같은 기준(판별용에서 찾은 비용 기준)으로 비교."""
+    R = st.session_state.get('b_result')
+    st.markdown('#### ⑪ 최종 검증 성과 — 내 모델 vs 우리 최종 모델')
+    rs, ry = ref['최종 검증용']
+    ty, tr = ref['cut']
+    rows = {'⭐ 우리 최종 모델 (랜덤포레스트)': metrics(ry, rs, ty, tr, cost)}
+    same = False
+    if R and R['models']:
+        y = R['y']['최종 검증용']
+        same = len(y) == len(ry) and (y == ry).all()
+        for n, sc in R['scores'].items():
+            t1, t2 = thresholds(R['stamp'], n, tuple(cost.items()), sc['판별용'], R['y']['판별용'])
+            rows[f'🛠️ 내 {n}'] = metrics(y, sc['최종 검증용'], t1, t2, cost)
+    T = pd.DataFrame(rows).T
+    show = ['정확도', '정밀도', '재현율', 'F1', 'ROC-AUC', '전부 거래 대비 이익(만 원)', '경보 기준(%)', 'TP', 'FN', 'FP']
+    st.dataframe(T[show].rename(columns={'전부 거래 대비 이익(만 원)': '전부 거래 대비 모의 추가 이익(만 원)', 'TP': '잡은 부도', 'FN': '놓친 부도', 'FP': '잘못 경보한 정상'})
+                 .style.format('{:,.2f}').format('{:+,.0f}', subset=['전부 거래 대비 모의 추가 이익(만 원)'])
+                 .format('{:,.0f}', subset=['잡은 부도', '놓친 부도', '잘못 경보한 정상']))
+    if not R or not R['models']:
+        st.caption('⑧ 모델 학습에서 직접 학습하면 내 모델이 이 표에 함께 나와요. 지금은 우리 최종 모델만 보여요.')
+    elif not same:
+        st.caption('내 모델은 분할을 바꿔 최종 검증용 구간이 달라요. 숫자는 각자의 최종 검증용 기준이에요.')
+    cols = st.columns(min(len(T), 3))
+    for i, n in enumerate([T.index[0]] + ([T['전부 거래 대비 이익(만 원)'].iloc[1:].idxmax()] if len(T) > 1 else [])):
+        r = T.loc[n]
+        cm = np.array([[r['TN'], r['FP']], [r['FN'], r['TP']]], dtype=int)
+        fig = go.Figure(go.Heatmap(z=cm, x=['거래 (경보 없음)', '경보 (🟡 이상)'], y=['실제 정상', '실제 부도 직전'], texttemplate='%{z:,d}건',
+                                   colorscale='Blues', showscale=False))
+        fig.update_layout(title=n + (' (내 모델 중 이익 1위)' if i else ''), height=290, yaxis_autorange='reversed', margin=dict(t=50, b=10))
+        chart(fig, pane=cols[i], key=f'final_cm_{i}')
+    st.divider()

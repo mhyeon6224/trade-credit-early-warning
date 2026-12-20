@@ -36,6 +36,8 @@ def appearance():
         .stApp button[role="tab"][aria-selected="true"] {background:#2d4470!important;box-shadow:none}
         .stApp :is([data-testid="stMetric"],.flow,[data-testid="stExpander"] details) {background:#1d2b44;border-color:#415575}
         .stApp .flow {color:#e7eefb}
+        .stApp .st-key-gemini_card {background:#2a2140 !important;border-color:#9D174D !important}
+        .stApp [class*="st-key-mycard"] {background:#2a2140 !important}
         [data-testid="stSidebar"] {border-right-color:#2c3d5c}
         .stApp :is([data-baseweb="select"]>div,[data-baseweb="input"],[data-baseweb="base-input"],input,textarea,
           [data-testid="stNumberInputContainer"],[data-testid="stText"]) {color:#eef4ff!important;background-color:#243652!important;-webkit-text-fill-color:#eef4ff}
@@ -243,9 +245,12 @@ def strategy_document(entry, analysis, strategy, cost, verdict, reasons):
     context=f'판정 {verdict}, 취약 영역 {", ".join(weak) or "확인된 영역 없음"}, 가정 선금 {advance}%.'
     # 기업명, 원본 파일, 거래 금액 및 위험점수는 외부로 보내지 않는다.
     identity=(entry['name'],analysis['score'],tuple(cost.items()),context)
-    with st.expander('Gemini 추가 전략 · 선택 사항'):
-        st.write('버튼을 누르면 아래 요약만 Google Gemini에 전송합니다. API 이용료가 발생할 수 있습니다.')
-        st.text(context)
+    with st.container(border=True, key='gemini_card'):
+        st.markdown('### ✨ AI(Gemini)에게 추가 전략 받기 <span style="font-size:.8rem;background:#FCE7F3;color:#9D174D;padding:3px 10px;border-radius:999px">선택 기능 · 요약 정보만 전송</span>',
+                    unsafe_allow_html=True)
+        st.caption('판정·약한 영역·선금 가정만 Google Gemini에 보내고, 기업명·금액·위험점수는 보내지 않아요. API 이용료가 발생할 수 있어요.')
+        with st.expander('보낼 요약 보기'):
+            st.text(context)
         token=os.getenv('GEMINI_API_KEY')
         if not token:
             try:
@@ -254,7 +259,7 @@ def strategy_document(entry, analysis, strategy, cost, verdict, reasons):
                 token=None
         if not token:
             st.info('배포 설정의 Secrets에 GEMINI_API_KEY를 등록하면 생성할 수 있습니다. 기본 전략 보고서는 키 없이 이용할 수 있습니다.')
-        if st.button('요약 전송 및 추가 전략 생성',disabled=not token):
+        if st.button('✨ Gemini로 추가 전략 생성하기',disabled=not token,type='primary',use_container_width=True):
             try:
                 with st.spinner('추가 전략 작성 중'):
                     answer=generate(context,token.strip())
