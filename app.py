@@ -565,8 +565,8 @@ st.markdown('<div class="hero"><span class="tag">AI Business Challenge 2027 · �
             '<p>외상·어음 거래 전에, 거래처 재무제표로 부도 위험을 보고 거래 조건까지 정하세요.</p></div>', unsafe_allow_html=True)
 business, evidence = st.tabs(['거래처 진단', '분석 과정·성과'])
 with business:
-    tab0, tab_in, tab_an, tab_res, tab_st, tab_rep = st.tabs([
-        '이용 안내', '① 데이터 입력', '② 재무 분석', '③ 신호등 결과', '④ 거래 전략', '⑤ 보고서'
+    tab0, tab_in, tab_pair, tab_an, tab_res, tab_st, tab_rep = st.tabs([
+        '이용 안내', '① 데이터 입력', '기업 비교', '② 재무 분석', '③ 신호등 결과', '④ 거래 전략', '⑤ 보고서'
     ])
 
 with evidence:
@@ -768,7 +768,49 @@ with tab_in:
     lst = pd.DataFrame([{'거래처': n, '입력 방식': e_['source'], '시가총액': '없음(14개 모델)' if e_['unlisted'] else '있음'}
                         for n, e_ in st.session_state['companies'].items()])
     st.dataframe(lst, hide_index=True, width='stretch')
-    st.info('다음 단계 → **② 재무 분석** 탭에서 질문 5가지로 재무 상태를 보고, **③ 신호등 결과** 탭에서 판정을 확인하세요.')
+    st.info('두 곳 이상이면 **기업 비교**에서 우리 기업과 거래처를 비교하세요. **② 재무 분석** 탭에서 질문 5가지로 재무 상태를 보고, **③ 신호등 결과** 탭에서 판정을 확인하세요.')
+
+def select_partner():
+    # 비교한 상대방을 사이드바의 분석 대상으로 지정하면 전략과 보고서도 함께 바뀐다.
+    st.session_state['sel'] = st.session_state['partner']
+
+
+with tab_pair:
+    st.subheader('우리 기업과 거래처 비교')
+    st.caption('① 데이터 입력에서 우리 기업과 거래처를 서로 다른 이름으로 추가하세요. 예시 기업으로도 비교할 수 있습니다.')
+    companies = st.session_state['companies']
+    if len(companies) < 2:
+        st.info('현재 목록에 한 곳이 있습니다. 한 곳 더 입력하면 비교표가 열립니다.')
+    else:
+        left, right = st.columns(2)
+        names = list(companies)
+        mine = left.selectbox('우리 기업', names, index=None, placeholder='기준으로 삼을 기업을 선택하세요', key='my_firm')
+        if mine:
+            others = [n for n in names if n != mine]
+            partner = right.selectbox('비교할 거래처', others, key='partner',
+                                      index=others.index(E['name']) if E['name'] in others else 0)
+            pair = [companies[mine], companies[partner]]
+            analyses = [A if e is E else analyze(e) for e in pair]
+            for pane, entry, result in zip([left,right], pair, analyses):
+                icon, verdict, _ = LIGHT[result['decision']]
+                pane.metric(icon + ' ' + verdict, risk_pct(result['score']))
+                pane.caption(f"모델 위험점수 · {14 if entry['unlisted'] else 15}개 지표 · {entry['source']}")
+                pane.write(strategy(entry,result)['headline'])
+            st.caption('두 회사가 각각 외상을 받는다고 가정한 판정입니다. 적용 모델이 다르면 점수 차이만으로 순위를 정하지 마세요.')
+            st.button('이 거래처로 재무 분석·신호등·전략·보고서 연결', on_click=select_partner)
+            st.write('현재 상세 분석 대상', E['name'])
+            # 같은 훈련용 분포로 산출한 안전도 위치를 비교한다. 결측 지표는 평균에서 제외한다.
+            fig = go.Figure()
+            for entry, result, color in zip(pair, analyses, ['#4C78A8','#F28E2B']):
+                fig.add_bar(name=entry['name'],x=list(SHORT.values()),y=result['groups'].values,
+                            marker_color=color,texttemplate='%{y:,.2f}',textposition='outside')
+            fig.update_layout(title='다섯 영역별 안전도 비교',barmode='group',yaxis_range=[0,112],
+                              yaxis_title='안전도 위치(백분위)',yaxis_tickformat=',.2f',legend=dict(orientation='h',y=-.2))
+            st.plotly_chart(fig)
+            st.caption('높을수록 안전한 방향입니다. 계산할 수 없는 지표는 평균에서 제외합니다.')
+            comparison = pd.DataFrame({'우리 기업':pair[0]['row'][SHOW], '거래처':pair[1]['row'][SHOW],
+                                       '훈련용 정상 중앙값':MED['정상']})
+            st.dataframe(comparison.style.format('{:,.2f}',na_rep='계산 불가'),height=600)
 
 with tab_an:
     who()
