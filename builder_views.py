@@ -586,7 +586,7 @@ def model_box(name):
 
 def step_train(base, token):
     st.markdown('#### ⑧ 모델 학습')
-    st.caption('추천 설정 그대로 학습하면 우리 최종 모델과 같은 결과가 나와요. 값을 바꿔 학습하면 ⑦ 결과 분석에서 추천 설정과 비교할 수 있어요.')
+    st.caption('추천 설정 그대로 학습하면 우리 최종 모델과 같은 결과가 나와요. 값을 바꿔 학습하면 ⑨ 성과 비교·과적합과 ⑪ 최종 검증 성과에서 추천 설정과 비교할 수 있어요.')
     s = settings()
     keys = [k for k in REC if k[2:4] in ('lr', 'dt', 'rf', 'nn') or k.startswith('b_use_')]
     a, b = st.columns([1, 1])
@@ -708,7 +708,7 @@ def step_results(cost, ref):
 
 
 def step_policy(base, token, cost):
-    st.markdown('#### ⑩ 모델 개선: 비대칭 비용과 컷오프 — 내가 학습한 모델')
+    st.markdown('#### ⑩ 비용·컷오프 — 내가 학습한 모델의 비대칭 비용과 컷오프')
     R = st.session_state.get('b_result')
     if not R or not R['models']:
         need_train()
@@ -742,10 +742,13 @@ def step_policy(base, token, cost):
     prof = [F.total_profit(np.where(M['va_s'] >= g, 'red', 'green'), M['va_y'], **cost) - allg for g in grid]
     fig = go.Figure(go.Scatter(x=grid * 100, y=prof, mode='lines', line=dict(color='#3568D4')))
     fig.add_vline(x=M['tr'] * 100, line_dash='dash', line_color='#DC2626', annotation_text=f'빨강 {M["tr"] * 100:.2f}%')
-    fig.add_vline(x=50, line_dash='dot', line_color='gray', annotation_text='0.50')
-    fig.update_layout(height=380, xaxis_title='컷오프 (위험점수, %)', yaxis_title='전부 거래 대비 총이익(만 원)', xaxis_type='log')
+    if 'ty' in M:
+        fig.add_vline(x=M['ty'] * 100, line_dash='dash', line_color='#EAB308', annotation_text=f'노랑 {M["ty"] * 100:.2f}%', annotation_position='top left')
+    # 로그 축은 점수 0이 있어 범위가 깨지므로 선형 축으로, 이익이 큰 낮은 구간을 보여 준다 (0.50=50%는 범위 밖이라 글로 설명)
+    fig.update_layout(height=380, xaxis_title='컷오프 (위험점수, %)', yaxis_title='전부 거래 대비 총이익(만 원)',
+                      xaxis_range=[0, max(15, M['tr'] * 300)])
     chart(fig)
-    st.caption('놓친 부도 1건의 손실이 잘못 막은 정상 1건의 기회손실보다 훨씬 커서, 이익이 가장 큰 컷오프는 0.50보다 훨씬 낮아요. 사이드바 비용을 바꾸면 기준값이 다시 계산돼요.')
+    st.caption('놓친 부도 1건의 손실이 잘못 막은 정상 1건의 기회손실보다 훨씬 커서, 이익이 가장 큰 컷오프는 0.50(50%)보다 훨씬 낮아요(그래프 오른쪽 밖). 사이드바 비용을 바꾸면 기준값이 다시 계산돼요.')
 
 
 def final_compare(cost, ref):

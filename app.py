@@ -1128,7 +1128,7 @@ if STEP == ON['tab_pair']:
 if STEP == ON['tab_an']:
     with tab_an:
         who()
-        st.markdown('#### ② 질문 5가지로 본 재무 상태')
+        st.markdown('#### ⑬ 질문 5가지로 본 재무 상태')
         g = A['groups']
         gc = st.columns(5)
         for col_, (q, v) in zip(gc, g.items()):
@@ -1266,7 +1266,7 @@ if STEP == ON['tab_res']:
 if STEP == ON['tab_st']:
     with tab_st:
         who()
-        st.markdown(f'#### ④ 추천 거래 전략 — {S["headline"]}')
+        st.markdown(f'#### ⑮ 추천 거래 전략 — {S["headline"]}')
         reasons = review_reasons(A)
         if reasons:
             st.markdown('**거래 조건을 정하기 전에 확인할 지표**')
@@ -1304,7 +1304,7 @@ if STEP == ON['tab_st']:
 if STEP == ON['tab_rep']:
     with tab_rep:
         who()
-        st.markdown('#### ⑤ 분석 내용과 전략을 보고서로 내려받기')
+        st.markdown('#### ⑯ 분석 내용과 전략을 보고서로 내려받기')
         rep = report_html(E, A, S)
         if USE_MY:
             rep = rep.replace('</button>', f'</button><div style="border:2px solid #3568D4;border-radius:10px;padding:8px 12px;margin:8px 0">'
