@@ -237,7 +237,7 @@ def thresholds(stamp, name, cost_items, _va_s, _va_y):
 
 
 def active(cost):
-    """⑧ 진단에 쓸 내 모델. 학습 전이면 None (우리 추천 모델을 쓴다)."""
+    """⑮ 신호등 결과에 쓸 내 모델. 학습 전이면 None (우리 추천 모델을 쓴다)."""
     R = st.session_state.get('b_result')
     if not R or not R['models']:
         return None
@@ -270,11 +270,11 @@ def why(text):
 
 
 def need_train():
-    st.info('⑥ 모델 학습에서 **🚀 모델 학습** 버튼을 누르면 결과가 여기에 나와요.')
+    st.info('⑧ 모델 학습에서 **🚀 모델 학습** 버튼을 누르면 내 모델 결과가 여기에 나와요. 학습 전에는 옆 ⭐ 탭에서 저장된 우리 최종 모델 결과를 보세요.')
 
 
 def step_data(default_raw, default_base):
-    st.markdown('#### ① 데이터 불러오기')
+    st.markdown('#### ② 데이터 불러오기·기초 탐색')
     st.caption('분석에 쓸 데이터를 고르고, 잘 들어왔는지 먼저 확인해요. 이후 모든 단계가 이 데이터를 기준으로 진행돼요.')
     st.radio('데이터', ['기본', '업로드'], key='b_source', horizontal=True,
              format_func=lambda v: {'기본': 'Kaggle 미국 상장사 부도 데이터 (기본, CC0)', '업로드': '내 파일 올리기 (같은 형식의 CSV·엑셀)'}[v])
@@ -306,7 +306,7 @@ def step_data(default_raw, default_base):
 def step_eda(base, token):
     s = settings()
     part = split(base, token, s)
-    st.markdown('#### ② 데이터 탐색 (EDA)')
+    st.markdown('#### ⑤ 훈련용 탐색·시각화')
     scope = st.radio('탐색 범위', ['훈련용만 (추천)', '전체'], key='b_eda_scope', horizontal=True,
                      help='모델 평가에 쓰는 판별용·최종 검증용을 미리 보면 정보가 새어요. 그래서 기준은 훈련용만 봐요.')
     d = base[part == '훈련용'] if scope.startswith('훈련') else base
@@ -360,15 +360,15 @@ def step_eda(base, token):
         fig = px.imshow(cm, text_auto='.2f', color_continuous_scale='RdBu_r', zmin=-1, zmax=1, aspect='auto')
         fig.update_layout(height=620)
         chart(fig)
-        st.caption('④ 변수 선정에서 고른 변수와 target의 상관이에요. 서로 0.9 넘게 붙은 변수는 같은 정보를 두 번 넣는 셈이에요.')
+        st.caption('⑥ 변수 선정에서 고른 변수와 target의 상관이에요. 서로 0.9 넘게 붙은 변수는 같은 정보를 두 번 넣는 셈이에요.')
 
 
 def step_prep(base, token):
     s = settings()
     P = prepare(base, token, s)
     tr = P['part'] == '훈련용'
-    st.markdown('#### ③ 데이터 전처리')
-    st.caption('경계값·대체값은 **⑤ 데이터 분할의 훈련용**에서만 계산하고 같은 값을 판별용·최종 검증용에 그대로 써요(정보 누수 방지).')
+    st.markdown('#### ⑦ 전처리')
+    st.caption('경계값·대체값은 **④ 데이터 분할의 훈련용**에서만 계산하고 같은 값을 판별용·최종 검증용에 그대로 써요(정보 누수 방지).')
     t1, t2, t3 = st.tabs(['결측치 처리', '이상치 처리', '수치형 변환·인코딩 점검'])
     with t1:
         st.radio('결측치(계산할 수 없는 비율) 처리', MISS, key='b_miss', horizontal=True)
@@ -416,7 +416,7 @@ def step_prep(base, token):
         st.dataframe(raw_types, hide_index=True, height=250)
         st.success('결론: 모델 입력(재무비율)은 **모두 수치형**이라 수치형 변환과 인코딩이 필요 없어요. '
                    '범주형 두 열은 입력이 아니고, status_label은 이미 target(0/1)으로 바꿨어요.')
-        st.caption('파일을 올릴 때 "1,000", "13.5%", "₩250000"처럼 글자로 저장된 숫자가 있으면 ① 데이터에서 자동으로 숫자로 바꿔요.')
+        st.caption('파일을 올릴 때 "1,000", "13.5%", "₩250000"처럼 글자로 저장된 숫자가 있으면 ② 데이터 불러오기에서 자동으로 숫자로 바꿔요.')
 
 
 @st.cache_data(show_spinner=False, max_entries=8)
@@ -444,7 +444,7 @@ def source_of(k):
 
 
 def step_features(base, token):
-    st.markdown('#### ④ 변수 선정')
+    st.markdown('#### ⑥ 변수 선정')
     st.caption('외상을 주기 전 사장님이 확인할 질문 다섯 가지에서 출발해, 공식 자료(한국은행·Altman·Beaver)로 15개를 추천해요. 추가·제외는 자유예요.')
     st.selectbox('종속변수 (Y)', ['target — 부도 직전(마지막) 재무제표 = 1'], disabled=True)
     a, b, c = st.columns(3)
@@ -476,7 +476,7 @@ def step_features(base, token):
 
 
 def step_split(base, token):
-    st.markdown('#### ⑤ 데이터 분할')
+    st.markdown('#### ④ 데이터 분할')
     st.radio('분할 방식', [SPLIT_TIME, SPLIT_RANDOM], key='b_split', horizontal=True)
     if st.session_state['b_split'] == SPLIT_TIME:
         a, b = st.columns(2)
@@ -539,7 +539,7 @@ def model_box(name):
 
 
 def step_train(base, token):
-    st.markdown('#### ⑥ 모델 학습')
+    st.markdown('#### ⑧ 모델 학습')
     st.caption('추천 설정 그대로 학습하면 우리 최종 모델과 같은 결과가 나와요. 값을 바꿔 학습하면 ⑦ 결과 분석에서 추천 설정과 비교할 수 있어요.')
     s = settings()
     keys = [k for k in REC if k[2:4] in ('lr', 'dt', 'rf', 'nn') or k.startswith('b_use_')]
@@ -554,7 +554,7 @@ def step_train(base, token):
         st.error('학습할 모델을 하나 이상 고르세요.')
         return
     if not s['b_feats']:
-        st.error('④ 변수 선정에서 변수를 하나 이상 고르세요.')
+        st.error('⑥ 변수 선정에서 변수를 하나 이상 고르세요.')
         return
     if b.button('🚀 모델 학습', type='primary', key='btn_train', use_container_width=True):
         with st.spinner('훈련용으로 학습하고 판별용·최종 검증용 점수를 계산하는 중이에요 (30초~1분)'):
@@ -570,7 +570,7 @@ def step_train(base, token):
 
 
 def step_results(cost, ref):
-    st.markdown('#### ⑦ 결과 분석')
+    st.markdown('#### ⑨ 성과 비교·과적합 — 내가 학습한 모델')
     R = st.session_state.get('b_result')
     if not R or not R['models']:
         need_train()
@@ -651,25 +651,25 @@ def step_results(cost, ref):
             chart(fig)
         st.caption(note)
     st.divider()
-    st.selectbox('⑧ 진단에 쓸 내 모델', list(R['models']), index=list(R['models']).index(best), key='b_pick',
+    st.selectbox('⑮ 신호등 결과에서 함께 볼 내 모델', list(R['models']), index=list(R['models']).index(best), key='b_pick',
                  help='기본은 판별용 이익이 가장 큰 모델이에요(우리 방법과 같은 선택 기준).')
-    st.success('⑧ 진단·전략·보고서 탭에서 이 모델로 거래처를 진단하고 전략·보고서를 내려받을 수 있어요.')
+    st.success('⑮ 신호등 결과에서 추천 모델과 이 모델의 판정을 나란히 보고, 이 모델 기준 전략·보고서도 내려받을 수 있어요.')
 
 
 def step_policy(base, token, cost):
-    st.markdown('#### ⑥ 정책·기준값')
+    st.markdown('#### ⑩ 모델 개선: 비대칭 비용과 컷오프 — 내가 학습한 모델')
     R = st.session_state.get('b_result')
     if not R or not R['models']:
         need_train()
         return
     M = active(cost)
-    st.caption(f'진단 모델: **{M["name"]}** (⑤ 결과 분석에서 바꿀 수 있어요) · 기준값은 판별용에서 사이드바 비용으로 총이익이 가장 큰 곳을 찾아요.')
+    st.caption(f'진단 모델: **{M["name"]}** (⑨ 성과 비교·과적합에서 바꿀 수 있어요) · 기준값은 판별용에서 사이드바 비용으로 총이익이 가장 큰 곳을 찾아요.')
     c = st.columns(3)
     c[0].metric('🟡 노랑 기준 (경보 시작)', f'{M["ty"] * 100:,.2f}%')
     c[1].metric('🔴 빨강 기준 (거래 보류)', f'{M["tr"] * 100:,.2f}%')
     c[2].metric('외상 1건 기준', f'{cost["amount"]:,}만 원', f'마진 {cost["margin"]:.0%} · 손실률 {cost["loss_rate"]:.0%}', delta_color='off')
     if R['token'] != token:
-        st.warning('학습한 뒤 데이터가 바뀌었어요. ④ 모델 학습에서 다시 학습하세요.')
+        st.warning('학습한 뒤 데이터가 바뀌었어요. ⑧ 모델 학습에서 다시 학습하세요.')
         return
     part = split(base, token, R['settings'])                 # 학습할 때의 분할 그대로
     te = part == '최종 검증용'
