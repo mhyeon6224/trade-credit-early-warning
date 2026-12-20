@@ -5,3 +5,4 @@ scikit-learn==1.9.0
 joblib
 plotly==6.7.0
 PyMuPDF==1.28.2
+openpyxl>=3.1.5
