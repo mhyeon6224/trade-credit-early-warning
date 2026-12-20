@@ -34,7 +34,8 @@ def appearance():
         .stApp button[role="tab"] {background:transparent!important}
         .stApp [data-baseweb="tab-list"] {background:#1d2b44}
         .stApp button[role="tab"][aria-selected="true"] {background:#2d4470!important;box-shadow:none}
-        .stApp :is([data-testid="stMetric"],[data-testid="stExpander"] details) {background:#1d2b44;border-color:#415575}
+        .stApp :is([data-testid="stMetric"],.flow,[data-testid="stExpander"] details) {background:#1d2b44;border-color:#415575}
+        .stApp .flow {color:#e7eefb}
         [data-testid="stSidebar"] {border-right-color:#2c3d5c}
         .stApp :is([data-baseweb="select"]>div,[data-baseweb="input"],[data-baseweb="base-input"],input,textarea,
           [data-testid="stNumberInputContainer"],[data-testid="stText"]) {color:#eef4ff!important;background-color:#243652!important;-webkit-text-fill-color:#eef4ff}
