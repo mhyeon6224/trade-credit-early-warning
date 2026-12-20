@@ -2,6 +2,8 @@
 
 노트북(02_모델링)과 앱(app.py)이 같은 함수를 써야 보고서 숫자와 앱 화면 숫자가 일치한다.
 """
+import re
+
 import numpy as np
 import pandas as pd
 
@@ -400,3 +402,79 @@ if __name__ == '__main__':   # 간단한 자체 점검
     assert best_thresholds(sc, yy, **dict(DEFAULT_COST, loss_rate=1.0, margin=0.01))[0] == 0          # 전부 보류
     assert best_thresholds(sc, np.zeros(4, int), **DEFAULT_COST)[0] == 4 * payoff_table(**DEFAULT_COST)[('green', 0)]   # 전부 거래
     print('features.py self-check ok')
+
+
+# ---------------- 열 설명·열 이름 자동 인식 ----------------
+# 거래처 양식 항목: (재무제표 어디에, 어떤 지표에 쓰이나)
+FIELD_HELP = {
+    '유동자산': ('재무상태표 · 1년 안에 현금이 되는 자산(현금, 매출채권, 재고 등)', '유동비율, 순운전자본 대 총자본'),
+    '재고자산': ('재무상태표 · 팔려고 가진 상품·제품·원재료', '당좌비율, 재고자산회전율'),
+    '유동부채': ('재무상태표 · 1년 안에 갚을 빚(매입채무, 단기차입금 등)', '유동비율, 당좌비율, 유동부채비율'),
+    '총자산': ('재무상태표 · 자산총계', '자기자본비율, ROA, 총자산회전율 등 대부분'),
+    '총부채': ('재무상태표 · 부채총계', '자기자본비율, 부채비율, EBITDA/총부채'),
+    '순매출': ('손익계산서 · 매출액(할인·반품 뺀 금액)', '매출액순이익률, 회전율 지표'),
+    '순이익': ('손익계산서 · 당기순이익', 'ROA, ROE, 매출액순이익률, 흑자 여부'),
+    'EBITDA': ('손익계산서 · 영업이익 + 감가상각비 (이자·세금·감가상각 전 이익)', 'EBITDA/총부채 (빚 갚는 힘)'),
+    'EBIT': ('손익계산서 · 이자·세금 전 이익(영업이익과 비슷)', 'Altman 지표 EBIT/총자산'),
+    '이익잉여금': ('재무상태표 · 지금까지 벌어 회사에 쌓아 둔 이익', 'Altman 지표 이익잉여금/총자산'),
+    '매출채권': ('재무상태표 · 외상으로 판 뒤 아직 못 받은 돈', '매출채권회전율'),
+    '시가총액': ('주식시장 · 주가 × 발행주식 수 (비상장이면 비워 두기)', '시가총액/총부채 — 비우면 시가총액 제외 모델(14개)'),
+}
+PREV_HELP = '전년도 같은 항목 · 성장률·평균값 계산에 쓰고 비워도 돼요'
+RAW_HELP = {'company_name': '기업 식별자 (익명 처리된 이름)', 'year': '재무제표 회계연도', 'status_label': '원래 라벨: alive(정상) / failed(부도로 분류된 기업)',
+            'target': '우리가 만든 목표변수: 부도기업의 마지막(부도 직전) 재무제표 = 1, 나머지 = 0'}
+RAW_MEANING = {'유동자산': '1년 안에 현금화할 자산', '매출원가': '판 물건의 원가', '감가상각비': '설비 등의 가치 감소분', 'EBITDA': '이자·세금·감가상각 전 이익',
+               '재고자산': '팔려고 가진 재고', '순이익': '당기순이익', '매출채권': '외상으로 판 뒤 못 받은 돈', '시가총액': '주가 × 주식 수',
+               '순매출': '매출액', '총자산': '자산총계', '장기부채': '1년 넘게 남은 빚', 'EBIT': '이자·세금 전 이익', '매출총이익': '매출 − 매출원가',
+               '유동부채': '1년 안에 갚을 빚', '이익잉여금': '쌓아 둔 이익', '총수익': '전체 수익', '총부채': '부채총계', '총영업비용': '영업에 든 비용 합계'}
+ALIASES = {
+    '유동자산': ['current assets', '유동자산합계'], '재고자산': ['inventory', 'inventories', '재고'], '유동부채': ['current liabilities', '유동부채합계'],
+    '총자산': ['total assets', '자산총계', '자산합계', '자산'], '총부채': ['total liabilities', '부채총계', '부채합계', '부채'],
+    '순매출': ['net sales', 'sales', 'revenue', '매출액', '매출', '영업수익'], '순이익': ['net income', '당기순이익', '순이익(손실)', '당기순손익'],
+    'EBITDA': ['ebitda'], 'EBIT': ['ebit', '영업이익'], '이익잉여금': ['retained earnings', '이익잉여금(결손금)'],
+    '매출채권': ['accounts receivable', 'receivables', '외상매출금'], '시가총액': ['market value', 'market cap', 'market capitalization'],
+    '매출원가': ['cost of goods sold', 'cogs'], '감가상각비': ['depreciation', 'depreciation and amortization'], '장기부채': ['long-term debt', 'long term debt'],
+    '매출총이익': ['gross profit'], '총수익': ['total revenue'], '총영업비용': ['total operating expenses'],
+    '거래처명': ['company', 'company_name', 'name', '기업명', '회사명', '업체명', '거래처'],
+    'company_name': ['기업명', '회사명', '거래처명', 'company', 'name'], 'year': ['연도', '회계연도', 'fyear', '년도'],
+    'status_label': ['상태', 'status', '라벨', 'label'],
+}
+_CODE = {v: k for k, v in NAMES.items()}   # 한국어 이름 -> X 코드
+
+
+def _key(c):
+    return re.sub(r'\(.*?\)|\[.*?\]|[\s_\-·]', '', str(c)).lower()
+
+
+def match_columns(columns, wanted, code_out=False):
+    """올린 열 이름을 표준 항목으로 맞춘다. X 코드·한국어 이름·흔한 동의어·영문, 괄호 단위·공백·대소문자 무시.
+    wanted: 표준 이름 목록 (전년_항목 포함 가능). code_out=True면 재무 항목을 X 코드로 돌려준다.
+    반환: (바꿀 이름 dict, [올린 열, 인식한 항목] 표, 겹침 안내 목록)"""
+    def names_of(std):
+        base, pre = (std[3:], True) if std.startswith('전년_') else (std, False)
+        al = {base, *ALIASES.get(base, [])}
+        if base in _CODE:
+            al.add(_CODE[base])
+        if base in NAMES:                      # X 코드 표준이면 한국어 이름도
+            al |= {NAMES[base], *ALIASES.get(NAMES[base], [])}
+        if pre:
+            return {p + a for a in al for p in ('전년', '전기', 'prev', 'previous', '전년도')}
+        return al
+    lookup = {}
+    for std in wanted:
+        for a in names_of(std):
+            lookup.setdefault(_key(a), std)
+    ren, rows, notes, used = {}, [], [], {}
+    for c in columns:
+        std = lookup.get(_key(c))
+        if std is None:
+            rows.append([str(c), '— (모르는 열이라 무시)'])
+            continue
+        if std in used:
+            notes.append(f'"{c}"와 "{used[std]}"가 모두 {std} 항목으로 보여서 앞의 "{used[std]}"를 썼어요.')
+            rows.append([str(c), f'{std} (겹쳐서 안 씀)'])
+            continue
+        used[std] = c
+        ren[c] = std
+        rows.append([str(c), std])
+    return ren, rows, notes

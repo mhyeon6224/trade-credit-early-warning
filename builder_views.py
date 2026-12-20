@@ -80,12 +80,17 @@ def settings():
 
 # ---------------- 데이터 ----------------
 @st.cache_data(show_spinner=False, max_entries=3)
+@st.cache_data(show_spinner=False, max_entries=4)
 def from_upload(data, name):
-    """올린 파일을 Kaggle 파일과 같은 형식으로 읽는다. 숫자인데 글자로 저장된 값(1,000 / 13.5% / ₩)은 숫자로 바꾼다."""
+    """올린 파일을 Kaggle 파일과 같은 형식으로 읽는다. 열 이름은 X 코드·한국어 이름 모두 인식하고,
+    숫자인데 글자로 저장된 값(1,000 / 13.5% / ₩)은 숫자로 바꾼다."""
     df = pd.read_excel(io.BytesIO(data)) if name.lower().endswith(('xlsx', 'xls')) else pd.read_csv(io.BytesIO(data))
+    ren, rows, notes = F.match_columns(df.columns, RAW_COLS)
+    df = df[list(ren)].rename(columns=ren)
+    st.session_state['b_upload_map'] = (rows, notes)
     miss = [c for c in RAW_COLS if c not in df]
     if miss:
-        raise ValueError('필요한 열이 없어요: ' + ', '.join(miss))
+        raise ValueError(f'필요한 열 {len(miss)}개가 없어요: ' + ', '.join(f'{c}({F.NAMES[c]})' if c in F.NAMES else c for c in miss))
     conv = {}
     for c in RAW_COLS[2:]:
         if df[c].dtype == object:
@@ -290,6 +295,12 @@ def step_data(default_raw, default_base):
                 st.success(f'{up.name} 불러오기 완료' + (f' · 글자로 저장된 숫자 열 {len(conv)}개를 숫자로 바꿨어요' if conv else ''))
             except Exception as exc:
                 st.error(f'파일을 읽지 못했어요: {exc}. 기본 데이터로 진행해요.')
+            rows, notes = st.session_state.get('b_upload_map', ([], []))
+            for n in notes:
+                st.warning(n)
+            if rows:
+                with st.expander('🔗 올린 열 이름 → 인식한 항목'):
+                    st.dataframe(pd.DataFrame(rows, columns=['올린 열 이름', '인식한 항목']), hide_index=True)
         else:
             st.info('파일을 올리기 전에는 기본 데이터로 보여 줘요.')
     raw, base, _ = source(default_raw, default_base)
@@ -297,6 +308,11 @@ def step_data(default_raw, default_base):
     for col, (k, v) in zip(c, [('총 행 수', f'{len(raw):,}'), ('총 열 수', f'{raw.shape[1]:,}'), ('결측치 수', f'{int(raw.isna().sum().sum()):,}'),
                                ('기업 수', f'{raw["company_name"].nunique():,}'), ('부도 직전 행', f'{int(base["target"].sum()):,}')]):
         col.metric(k, v)
+    with st.expander('📖 각 열의 뜻 (공개 데이터 열 이름 X1~X18)'):
+        st.dataframe(pd.DataFrame([[c, '', F.RAW_HELP[c]] for c in ['company_name', 'year', 'status_label']]
+                                  + [[x, k, F.RAW_MEANING.get(k, '')] for x, k in F.NAMES.items()]
+                                  + [['target', '', F.RAW_HELP['target']]], columns=['열', '한국어 이름', '뜻']), hide_index=True, width='stretch')
+        st.caption('재무 항목 단위는 백만 달러로 추정돼요(데이터 설명에 단위 표기가 없어요). 내 파일을 올릴 때는 X 코드·한국어 이름 모두 써도 돼요.')
     with st.expander('🔎 데이터 미리보기 (앞 10행)', expanded=True):
         st.dataframe(raw.head(10), hide_index=True)
     with st.expander('📐 기술 통계량 (재무 항목, 단위: 백만 달러)'):
@@ -742,6 +758,17 @@ def final_compare(cost, ref):
         st.caption('⑧ 모델 학습에서 직접 학습하면 내 모델이 이 표에 함께 나와요. 지금은 우리 최종 모델만 보여요.')
     elif not same:
         st.caption('내 모델은 분할을 바꿔 최종 검증용 구간이 달라요. 숫자는 각자의 최종 검증용 기준이에요.')
+    from sklearn.metrics import roc_curve
+    fig = go.Figure()
+    curves = [(T.index[0], ry, rs)] + ([(f'🛠️ 내 {n}', R['y']['최종 검증용'], sc['최종 검증용']) for n, sc in R['scores'].items()] if R and R['models'] else [])
+    for i, (n, y_, s_) in enumerate(curves):
+        fpr, tpr, _ = roc_curve(y_, s_)
+        fig.add_scatter(x=fpr, y=tpr, mode='lines', name=f'{n} · AUC {T.loc[n, "ROC-AUC"]:.2f}',
+                        line=dict(width=4 if i == 0 else 2, dash=None if i == 0 else 'dot'))
+    fig.add_scatter(x=[0, 1], y=[0, 1], mode='lines', name='무작위 (AUC 0.50)', line=dict(color='gray', dash='dash', width=1))
+    fig.update_layout(title='최종 검증용 ROC 곡선 — 위·왼쪽으로 붙을수록 부도와 정상을 잘 구분', xaxis_title='잘못 경보한 정상 비율 (1 − 특이도)',
+                      yaxis_title='잡은 부도 비율 (재현율)', height=430, legend=dict(orientation='h', y=-0.25))
+    chart(fig, key='final_roc')
     cols = st.columns(min(len(T), 3))
     for i, n in enumerate([T.index[0]] + ([T['전부 거래 대비 이익(만 원)'].iloc[1:].idxmax()] if len(T) > 1 else [])):
         r = T.loc[n]

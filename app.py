@@ -356,6 +356,21 @@ def entry_from_example(label):
     return dict(name=label, row=r, raw=original.loc[r.name], unlisted=False, source='예시 기업', amounts={k: r[k] for k in FIELDS}, prev={}, truth=truth)
 
 
+def remove_entries(clear=False):
+    """고른 거래처(또는 전부)를 지운다. 비면 예시 기업 하나로 다시 시작하고, 지운 거래처를 가리키던 선택은 정리한다."""
+    comp = st.session_state['companies']
+    for n in (list(comp) if clear else st.session_state.get('del_pick', [])):
+        comp.pop(n, None)
+    st.session_state['del_pick'] = []
+    for k in ('my_firm', 'partner'):
+        if st.session_state.get(k) not in comp:
+            st.session_state.pop(k, None)
+    if not comp:
+        add_entries([entry_from_example(EX['이름'].iloc[0])])
+    elif st.session_state.get('sel') not in comp:
+        st.session_state['sel'] = next(iter(comp))
+
+
 def add_entries(entries):
     for e in entries:
         st.session_state['companies'][e['name']] = e
@@ -411,7 +426,10 @@ def read_upload(file):
                 df = pd.read_csv(io.BytesIO(data), encoding='cp949', nrows=301)
         if len(df) > 300 or df.empty:
             raise ValueError('파일당 1–300행만 가능합니다. 300행이 넘으면 파일을 나눠 주세요.')
-        df.columns = df.columns.str.strip()
+        df.columns = df.columns.astype(str).str.strip()
+        ren, rows_, notes_ = F.match_columns(df.columns, ['거래처명'] + FIELDS + [f'전년_{k}' for k in PREV_FIELDS])
+        df = df[list(ren)].rename(columns=ren)
+        st.session_state['upload_map'] = (rows_, notes_)
         missing = [k for k in ['거래처명'] + FIELDS if k != '시가총액' and k not in df]
         if missing or not df.columns.is_unique:
             dup_cols = df.columns[df.columns.duplicated()].tolist()
@@ -419,9 +437,6 @@ def read_upload(file):
                              + (f'빠진 열 {len(missing)}개: ' + ', '.join(missing) + '. ' if missing else '')
                              + ('이름이 겹치는 열: ' + ', '.join(dup_cols) + '. ' if dup_cols else '')
                              + '위의 "📥 양식 CSV 내려받기"로 받은 양식의 열 이름을 그대로 써 주세요 (시가총액·전년_ 열은 비워도 돼요).')
-        extra = [c for c in df.columns if c not in ['거래처명'] + FIELDS + [f'전년_{k}' for k in PREV_FIELDS]]
-        if extra:
-            st.info('양식에 없는 열은 무시했어요: ' + ', '.join(map(str, extra)))
         df = df.replace(r'^\s*$', np.nan, regex=True)
         df['거래처명'] = df['거래처명'].fillna('').astype(str).str.strip()
         dup = df['거래처명'].duplicated(keep=False) & df['거래처명'].ne('')
@@ -681,62 +696,84 @@ STEP = st.session_state['step']
 KEEP = ('b_upload', 'b_html', 'b_pdf')   # 파일 업로드·다운로드 버튼 값은 다시 넣을 수 없다
 for k_ in [k for k in st.session_state if (k.startswith('b_') and k not in KEEP) or k.startswith('advance_') or k in ('judge', 'ex_pick', 'my_firm', 'partner', 'in_name', 'in_unl')]:
     st.session_state[k_] = st.session_state[k_]   # 지금 그리지 않는 단계의 설정도 유지
-st.markdown('<style>' + ', '.join(f'.st-key-pane{i}, div:has(> .st-key-pane{i})' for i in range(len(STEPS)) if i != STEP) + ' {display: none;}</style>',   # 감싼 div까지 숨겨 빈 간격 제거
-            unsafe_allow_html=True)
 if st.session_state.pop('scroll_top', False):
     import streamlit.components.v1 as components
     components.html(f"<script>/*{np.random.rand()}*/ const d = window.parent.document;"
                     "(d.querySelector('[data-testid=\"stMain\"]') || d.documentElement).scrollTo(0, 0); window.parent.scrollTo(0, 0);</script>", height=0)
-PANE, MYCARD = [], []
-for i_, name_ in enumerate(STEPS):
-    with st.container(key=f'pane{i_}'):
-        MYCARD.append(st.container())
-        PANE.append(st.container())
-        st.write('')
-        l_, m_, r_ = st.columns([1, 2, 1.4])
-        if i_ > 0:
-            l_.button(f'← {STEPS[i_ - 1]}', key=f'prev{i_}', on_click=goto, args=(i_ - 1,), use_container_width=True)
-        if i_ < len(STEPS) - 1:
-            r_.button(f'다음 단계: {STEPS[i_ + 1]} →', key=f'next{i_}', on_click=goto, args=(i_ + 1,), type='primary', use_container_width=True)
-        else:
-            r_.button('🏠 처음으로', key='home_end', on_click=goto, args=(0,), use_container_width=True)
+# 지금 단계 하나만 만든다 (다른 단계의 화면·버튼은 만들지 않아 버튼 반응이 빠르다)
+PANE, MYCARD = {}, {}
+with st.container(key=f'pane{STEP}'):
+    MYCARD[STEP] = st.container()
+    PANE[STEP] = st.container()
+    st.write('')
+    l_, m_, r_ = st.columns([1, 2, 1.4])
+    if STEP > 0:
+        l_.button(f'← {STEPS[STEP - 1]}', key=f'prev{STEP}', on_click=goto, args=(STEP - 1,), use_container_width=True)
+    if STEP < len(STEPS) - 1:
+        r_.button(f'다음 단계: {STEPS[STEP + 1]} →', key=f'next{STEP}', on_click=goto, args=(STEP + 1,), type='primary', use_container_width=True)
+    else:
+        r_.button('🏠 처음으로', key='home_end', on_click=goto, args=(0,), use_container_width=True)
 
 
-def two(i, a='🛠️ 직접 해보기', b='⭐ 추천 설정과 근거', saved_first=False):
-    with PANE[i]:
+def two(a='🛠️ 직접 해보기', b='⭐ 추천 설정과 근거', saved_first=False):
+    with PANE[STEP]:
         if saved_first and not st.session_state.get('b_result'):   # 학습 전에는 저장된 우리 모델 결과를 먼저 보여 준다
             t2, t1 = st.tabs([b, a])
             return t1, t2
         return st.tabs([a, b])
 
 
-start, problem = PANE[0], PANE[1]
-with PANE[2]:
-    tab_in, b1, method = st.tabs(['📥 내 거래처 넣기', '📊 모델이 배운 공개 데이터 (Kaggle)', '⭐ 추천 설정과 근거'])
-target_pane, split_pane = PANE[3], PANE[4]
-b2, eda = two(5)
-feat_pane = PANE[6]
-b3, prep = two(7)
-b4, b4_why = two(8)
-b5, compare = two(9, '🛠️ 내가 학습한 모델', '⭐ 저장된 우리 최종 모델', saved_first=True)
-b6, tab_policy = two(10, '🛠️ 내가 학습한 모델', '⭐ 우리 최종 모델 기준', saved_first=True)
-with PANE[11]:
-    my_final, tab_perf = st.container(), st.container()
-with PANE[12]:
-    final_, tab_why = st.tabs(['📊 변수 중요도와 해석', '⭐ 우리가 정한 설정과 이유'])
-with PANE[13]:
-    with st.expander('➕ 거래처 추가·변경 (모델을 다 본 뒤 여기서 넣어도 돼요)'):
-        st.caption('지금 보는 거래처는 왼쪽 사이드바 "지금 분석 중인 거래처"에서 바꿀 수 있어요. 직접 입력·CSV·엑셀 업로드는 ② 데이터 불러오기에서 해요.')
-        st.selectbox('예시 기업 바로 추가', EX['이름'], key='ex_pick2', index=None, placeholder='예시 기업을 고르면 바로 분석 대상에 들어가요',
-                     on_change=lambda: add_entries([entry_from_example(st.session_state['ex_pick2'])]))
-        st.button('📥 재무제표 직접 입력·파일 업로드하러 가기 (② 데이터 불러오기)', key='goto_input', on_click=goto, args=(2,))
-    tab_an, tab_pair = st.tabs(['재무 분석', '기업 비교 (우리 기업 vs 거래처)'])
-with PANE[14]:
-    tab_res, b7 = st.container(), st.container()
-tab_st, tab_rep = PANE[15], PANE[16]
-with PANE[17]:
-    effect, limits = st.container(), st.container()
-tab0 = problem
+start = problem = tab0 = tab_in = b1 = method = target_pane = split_pane = b2 = eda = feat_pane = b3 = prep = None
+b4 = b4_why = b5 = compare = b6 = tab_policy = my_final = tab_perf = final_ = tab_why = None
+tab_an = tab_pair = tab_res = b7 = tab_st = tab_rep = effect = limits = None
+P_ = PANE[STEP]
+if STEP == 0:
+    start = P_
+elif STEP == 1:
+    problem = tab0 = P_
+elif STEP == 2:
+    with P_:
+        tab_in, b1, method = st.tabs(['📥 내 거래처 넣기', '📊 모델이 배운 공개 데이터 (Kaggle)', '⭐ 추천 설정과 근거'])
+elif STEP == 3:
+    target_pane = P_
+elif STEP == 4:
+    split_pane = P_
+elif STEP == 5:
+    b2, eda = two()
+elif STEP == 6:
+    feat_pane = P_
+elif STEP == 7:
+    b3, prep = two()
+elif STEP == 8:
+    b4, b4_why = two()
+elif STEP == 9:
+    b5, compare = two('🛠️ 내가 학습한 모델', '⭐ 저장된 우리 최종 모델', saved_first=True)
+elif STEP == 10:
+    b6, tab_policy = two('🛠️ 내가 학습한 모델', '⭐ 우리 최종 모델 기준', saved_first=True)
+elif STEP == 11:
+    with P_:
+        my_final, tab_perf = st.container(), st.container()
+elif STEP == 12:
+    with P_:
+        final_, tab_why = st.tabs(['📊 변수 중요도와 해석', '⭐ 우리가 정한 설정과 이유'])
+elif STEP == 13:
+    with P_:
+        with st.expander('➕ 거래처 추가·변경 (모델을 다 본 뒤 여기서 넣어도 돼요)'):
+            st.caption('지금 보는 거래처는 왼쪽 사이드바 "지금 분석 중인 거래처"에서 바꿀 수 있어요. 직접 입력·CSV·엑셀 업로드는 ② 데이터 불러오기에서 해요.')
+            st.selectbox('예시 기업 바로 추가', EX['이름'], key='ex_pick2', index=None, placeholder='예시 기업을 고르면 바로 분석 대상에 들어가요',
+                         on_change=lambda: add_entries([entry_from_example(st.session_state['ex_pick2'])]))
+            st.button('📥 재무제표 직접 입력·파일 업로드하러 가기 (② 데이터 불러오기)', key='goto_input', on_click=goto, args=(2,))
+        tab_an, tab_pair = st.tabs(['재무 분석', '기업 비교 (우리 기업 vs 거래처)'])
+elif STEP == 14:
+    with P_:
+        tab_res, b7 = st.container(), st.container()
+elif STEP == 15:
+    tab_st = P_
+elif STEP == 16:
+    tab_rep = P_
+else:
+    with P_:
+        effect, limits = st.container(), st.container()
 ON = {'start': 0, 'tab0': 1, 'problem': 1, 'tab_in': 2, 'b1': 2, 'method': 2, 'target_pane': 3, 'split_pane': 4, 'b2': 5, 'eda': 5, 'feat_pane': 6, 'b3': 7, 'prep': 7, 'b4': 8, 'b4_why': 8, 'b5': 9, 'compare': 9, 'b6': 10, 'tab_policy': 10, 'my_final': 11, 'tab_perf': 11, 'final_': 12, 'tab_why': 12, 'tab_an': 13, 'tab_pair': 13, 'tab_res': 14, 'b7': 14, 'tab_st': 15, 'tab_rep': 16, 'effect': 17, 'limits': 17}   # 화면 묶음 -> 단계 번호 (지금 단계만 계산해 버튼 반응을 빠르게)
 
 if STEP == ON['method']:
@@ -927,6 +964,10 @@ if STEP == ON['tab_in']:
         if E['source'] == '예시 기업':
             st.caption(f'지금은 예시 기업 "{E["name"]}"으로 보는 중이에요. 아래에서 내 거래처를 넣으면 바뀌어요.')
         st.button('🚦 분석 과정은 건너뛰고 결과만 바로 보기 (⑭ 신호등 결과)', key='jump_result', on_click=goto, args=(14,))
+        with st.expander('📖 입력 항목 설명 — 각 칸이 무엇이고 재무제표 어디에 있나요?'):
+            st.dataframe(pd.DataFrame([[k, a, b] for k, (a, b) in F.FIELD_HELP.items()] + [[f'전년_{k}', F.PREV_HELP, '성장률·평균값'] for k in PREV_FIELDS],
+                                      columns=['항목', '뜻과 찾는 곳', '쓰이는 지표']), hide_index=True, width='stretch')
+            st.caption('단위는 모두 같게만 맞추면 돼요(예: 모두 백만 원). 비율로 계산하므로 단위 자체는 결과에 영향이 없어요. 파일 열 이름은 한국어 이름·X 코드 모두 가능해요.')
         mode = st.radio('입력 방법', ['예시 기업 고르기', '재무제표 직접 입력', 'CSV·엑셀 업로드 (여러 거래처)'], horizontal=True)
         if mode == '예시 기업 고르기':
             st.selectbox('거래처 (기업명은 데이터에서 익명 처리됨, 2014–2018 최종 검증용 기업)', EX['이름'], key='ex_pick',
@@ -942,11 +983,11 @@ if STEP == ON['tab_in']:
                 st.markdown('**올해 재무제표**')
                 cols = st.columns(4)
                 for i, k in enumerate(FIELDS):
-                    cols[i % 4].number_input(k, value=float(DEFAULTS[k]), key=f'in_{k}')
+                    cols[i % 4].number_input(k, value=float(DEFAULTS[k]), key=f'in_{k}', help=' · '.join(F.FIELD_HELP[k]) if k in F.FIELD_HELP else None)
                 st.markdown('**전년 재무제표 (선택)** — 평균 총자산·평균 매출채권, 매출액·총자산 증가율 계산에 써요. 비우면 훈련용 중앙값으로 채워요.')
                 pc = st.columns(4)
                 for i, k in enumerate(PREV_FIELDS):
-                    pc[i % 4].number_input(f'전년 {k}', value=None, key=f'prev_{k}')
+                    pc[i % 4].number_input(f'전년 {k}', value=None, key=f'prev_{k}', help=F.PREV_HELP)
                 st.form_submit_button('🔍 이 거래처 분석하기', type='primary', on_click=on_form)
             for msg in st.session_state.get('form_errs', []):
                 st.error(msg)
@@ -957,6 +998,7 @@ if STEP == ON['tab_in']:
             c1.markdown('양식 CSV에 거래처를 한 줄씩 적어 올리면 한 번에 진단해요. **시가총액 칸을 비우면** 그 거래처는 시가총액 제외 모델(14개)로 진단하고, '
                         '`전년_` 열은 비워도 돼요. 최대 300행.')
             c2.download_button('📥 양식 CSV 내려받기', template_csv(), '거래처_입력양식.csv', 'text/csv')
+            st.caption('열 이름은 양식의 한국어 이름, X 코드(X1, X10 …), 흔한 이름(매출액, 당기순이익, 자산총계, total assets 등) 모두 알아서 맞춰요. 괄호 단위 표기도 괜찮아요.')
             up = st.file_uploader('CSV 또는 엑셀(.xlsx 첫 시트)', type=['csv','xlsx'])
             if up is not None:
                 try:
@@ -964,6 +1006,12 @@ if STEP == ON['tab_in']:
                 except Exception as exc:
                     st.error(str(exc) if isinstance(exc, ValueError) else '파일을 읽지 못했습니다. CSV 또는 XLSX 양식을 확인하세요.')
                     ents, bad = [], []
+                rows_, notes_ = st.session_state.get('upload_map', ([], []))
+                for n_ in notes_:
+                    st.warning(n_)
+                if rows_:
+                    with st.expander('🔗 올린 열 이름 → 인식한 항목', expanded=any('무시' in r[1] for r in rows_)):
+                        st.dataframe(pd.DataFrame(rows_, columns=['올린 열 이름', '인식한 항목']), hide_index=True, width='stretch')
                 else:
                     st.caption(f'{len(preview):,}행 · {len(preview.columns):,}열 · 빈칸 {preview.isna().sum().sum():,}개(선택 항목 포함) · 이름 중복 {duplicates:,}행')
                     with st.expander('입력 자료 미리보기 · 첫 10행'):
@@ -1012,6 +1060,10 @@ if STEP == ON['tab_in']:
         lst = pd.DataFrame([{'거래처': n, '입력 방식': e_['source'], '시가총액': '없음(14개 모델)' if e_['unlisted'] else '있음'}
                             for n, e_ in st.session_state['companies'].items()])
         st.dataframe(lst, hide_index=True, width='stretch')
+        d1_, d2_, d3_ = st.columns([2.2, 1, 1])
+        d1_.multiselect('지울 거래처', list(st.session_state['companies']), key='del_pick', placeholder='지울 거래처를 고르세요', label_visibility='collapsed')
+        d2_.button('🗑️ 선택한 거래처 삭제', key='del_btn', on_click=remove_entries, disabled=not st.session_state.get('del_pick'), use_container_width=True)
+        d3_.button('🧹 전체 비우기', key='del_all', on_click=remove_entries, args=(True,), use_container_width=True)
         st.info('두 곳 이상이면 **기업 비교**에서 우리 기업과 거래처를 비교하세요. **⑬ 재무 분석** 탭에서 질문 5가지로 재무 상태를 보고, **⑭ 신호등 결과** 탭에서 판정을 확인하세요.')
 
 def select_partner():
