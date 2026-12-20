@@ -5,6 +5,10 @@
 
 AI 비즈니스 최종 챌린지(AI Business Challenge 2027) 과제 · 경영학과 202543177 문지현
 
+**배포 앱**: https://mhyeon6224-trade-credit-early-warning.streamlit.app/ (비밀번호 `kmis`)
+
+앱 흐름: ① 데이터 입력(예시 기업·직접 입력·CSV 일괄 업로드) → ② 재무 분석(질문 5가지·지표 15개) → ③ 신호등 결과(게이지·기대손익) → ④ 거래 전략 추천(선금·담보·한도·결제기한·재점검 주기) → ⑤ 보고서 다운로드(HTML → 인쇄하면 PDF). 정책 비교·모델 성과와 한계 탭도 있다.
+
 ## 먼저 읽을 문서 (VS Code에서 열고 Ctrl+Shift+V로 미리보기)
 
 | 문서 | 내용 |
@@ -12,6 +16,7 @@ AI 비즈니스 최종 챌린지(AI Business Challenge 2027) 과제 · 경영학
 | [`report/목표_설정.md`](report/목표_설정.md) | `00_목표설정.ipynb`과 같은 내용: 도입 배경(수업에서 배운 어음 이야기, 신용조회 비용), 이 데이터가 무엇인지, 우리가 재려는 것, 검증 범위, 분석 순서 |
 | [`report/변수_선정_근거.md`](report/변수_선정_근거.md) | 지표 15개를 고른 이유와 출처 (1차 선정 → 자료 조사·데이터 점검 → 최종 15개) |
 | [`report/보고서_초안.md`](report/보고서_초안.md) | 보고서 장별 초안과 수치 |
+| 발표 PPT | 미리캔버스에서 제작, PDF는 미리캔버스에서 내려받음 (대본: [`report/발표_대본.md`](report/발표_대본.md), 앱 화면: `report/앱화면/`, `report/app_screens/`) |
 | [`report/내가_설명할_것.md`](report/내가_설명할_것.md) | 발표 때 직접 설명할 판단 14가지 |
 
 ## 파일 구성
@@ -47,4 +52,4 @@ streamlit run app.py
 1. https://share.streamlit.io 에 GitHub 계정으로 로그인
 2. **Create app** → 이 저장소, 브랜치 `main`, 파일 `app.py`
 3. Advanced settings에서 Python 3.11 선택 (깨끗한 3.11 가상환경에서 `requirements.txt`만 설치해 앱 테스트를 통과함. 모델은 scikit-learn 1.9.0으로 저장 → 같은 버전 유지)
-4. Deploy
+4. Deploy → 배포 주소: https://mhyeon6224-trade-credit-early-warning.streamlit.app/

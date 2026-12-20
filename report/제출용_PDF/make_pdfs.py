@@ -1,5 +1,5 @@
 # 제출용 PDF 만들기. 저장소 맨 위 폴더에서 실행: python report/제출용_PDF/make_pdfs.py
-# 노트북 3개(실행 결과 포함) + 코드(app.py, features.py) + 발표 PPT를 PDF로 만든다.
+# 노트북 3개(실행 결과 포함) + 코드(app.py, features.py)를 PDF로 만든다. 발표 PPT는 미리캔버스에서 제작·PDF로 내려받음.
 # 필요: Chrome(또는 Edge), PowerPoint(Windows). 노트북은 이미 실행된 상태 그대로 변환한다.
 import html, os, subprocess, sys, tempfile
 from pathlib import Path
@@ -43,9 +43,4 @@ page = (f'<html><head><meta charset="utf-8"><title>코드</title><style>{fmt.get
 (TMP / 'code.html').write_text(page, encoding='utf-8')
 html_to_pdf(TMP / 'code.html', OUT / '코드_app_features.pdf')
 
-# 3) 발표 PPT -> PDF (PowerPoint)
-pptx = ROOT / 'report' / '거래처_부도_조기경보_보고서.pptx'
-ps = (f"$pp=New-Object -ComObject PowerPoint.Application; $p=$pp.Presentations.Open('{pptx}',$true,$false,$false); "
-      f"$p.SaveAs('{OUT / '거래처_부도_조기경보_보고서.pdf'}',32); $p.Close(); $pp.Quit()")
-subprocess.run(['powershell', '-NoProfile', '-Command', ps], check=True)
-print('PDF 거래처_부도_조기경보_보고서.pdf')
+# 3) 발표 PPT는 미리캔버스에서 제작하고, PDF도 미리캔버스에서 내려받는다 (이 스크립트에서는 만들지 않음)
