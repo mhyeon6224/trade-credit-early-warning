@@ -510,10 +510,10 @@ if st.session_state.get('judge') not in JUDGE:
 USE_MY = st.session_state['judge'] != OURS
 
 
-def my_analysis(a, my):
+def my_analysis(a, my, e=None):
     """재무 분석(지표·질문 묶음)은 그대로, 위험점수·판정·기대손익만 내 모델 기준으로 바꾼다."""
-    a = dict(a)
-    s_ = my['score'](E)
+    a = dict(a, model=f'내 모델: {my["name"]}')
+    s_ = my['score'](E if e is None else e)
     d_ = F.decide(np.array([s_]), my['ty'], my['tr'])[0]
     zone = F.decide(my['va_s'], my['ty'], my['tr']) == d_
     p_ = float(my['va_y'][zone].mean()) if zone.sum() >= 20 else float(my['va_y'][np.argsort(np.abs(my['va_s'] - s_))[:400]].mean())
@@ -522,9 +522,24 @@ def my_analysis(a, my):
     return a
 
 
+def judge(e):
+    """⑬–⑯에서 고른 판정 모델로 거래처 하나를 판정한다 (지금 거래처는 이미 계산한 A를 쓴다)."""
+    if e is E:
+        return A
+    a = analyze(e)
+    return my_analysis(a, MY0, e) if USE_MY else a
+
+
+def model_name(e, a):
+    return a.get('model') or ('우리 추천: 시가총액 제외 모델(14개)' if e['unlisted'] else '우리 추천: 랜덤포레스트 15개')
+
+
 if USE_MY:
     A = my_analysis(A0, MY0)
 S = strategy(E, A)
+
+
+PIG_TEXT = {'green': '튼튼한 저금통 — 마음 놓고 거래', 'yellow': '자물쇠 보물상자 — 선금·담보로 잠그고 거래', 'red': '금 간 저금통 — 우산으로 손실을 막아요'}   # 신호등별 돼지저금통 설명
 
 
 def show_png(path, width=None):
@@ -905,7 +920,7 @@ if STEP == ON['start']:
         c = st.columns(3)
         for col_, k in zip(c, ['green', 'yellow', 'red']):
             col_.markdown(f'<div class="card" style="text-align:center">{mascot.img(k, 110)}<h4>{LIGHT[k][0]} {LIGHT[k][1]}</h4>'
-                          f'<p><b>{ {'green': '튼튼한 저금통 — 마음 놓고 거래', 'yellow': '자물쇠 보물상자 — 선금·담보로 잠그고 거래', 'red': '금 간 저금통 — 우산으로 손실을 막아요'}[k] }</b><br>{LIGHT[k][2]}</p></div>', unsafe_allow_html=True)
+                          f'<p><b>{PIG_TEXT[k]}</b><br>{LIGHT[k][2]}</p></div>', unsafe_allow_html=True)
         st.subheader('🗺️ 이렇게 진행돼요')
         c = st.columns(3)
         for col_, (stp, t, b) in zip(c, [('①–⑫', '분석 과정', '문제와 목표 → 데이터(내 거래처 넣기) → 목표변수 → 분할 → 훈련용 탐색 → 변수 선정 → 전처리 → 모델 학습 → 과적합 → 비용·컷오프 → 최종 검증 → 해석. ⭐ 추천 설정이 기본이고, 직접 바꿔 학습할 수도 있어요.'),
@@ -934,7 +949,7 @@ if STEP == ON['tab0']:
         c = st.columns(3)
         for col_, k in zip(c, ['green', 'yellow', 'red']):
             col_.markdown(f'<div class="card" style="text-align:center">{mascot.img(k, 110)}<h4>{LIGHT[k][0]} {LIGHT[k][1]}</h4>'
-                          f'<p><b>{ {'green': '튼튼한 저금통 — 마음 놓고 거래', 'yellow': '자물쇠 보물상자 — 선금·담보로 잠그고 거래', 'red': '금 간 저금통 — 우산으로 손실을 막아요'}[k] }</b><br>{LIGHT[k][2]}</p></div>', unsafe_allow_html=True)
+                          f'<p><b>{PIG_TEXT[k]}</b><br>{LIGHT[k][2]}</p></div>', unsafe_allow_html=True)
         st.subheader('외상 전에 확인할 질문과 지표')
         st.markdown(F.rowspan_table(['질문', '지표', '이 지표가 답하는 것'],
                                     [(q, [[k, F.QUESTIONS[k]] for k in ks]) for q, ks in F.QUESTION_GROUPS.items()]),
@@ -1087,10 +1102,11 @@ if STEP == ON['tab_pair']:
                 partner = right.selectbox('비교할 거래처', others, key='partner',
                                           index=others.index(E['name']) if E['name'] in others else 0)
                 pair = [companies[mine], companies[partner]]
-                analyses = [A if e is E else analyze(e) for e in pair]
+                analyses = [judge(e) for e in pair]
                 for pane, entry, result in zip([left,right], pair, analyses):
                     icon, verdict, _ = LIGHT[result['decision']]
                     pane.metric(icon + ' ' + verdict, risk_pct(result['score']))
+                    pane.caption('판정 모델 · ' + model_name(entry, result))
                     pane.caption(f"모델 위험점수 · {14 if entry['unlisted'] else 15}개 지표 · {entry['source']}")
                     pane.write(strategy(entry,result)['headline'])
                 st.caption('두 회사가 각각 외상을 받는다고 가정한 판정입니다. 적용 모델이 다르면 점수 차이만으로 순위를 정하지 마세요.')
@@ -1179,7 +1195,8 @@ if STEP == ON['tab_res']:
     with tab_res:
         who()
         # 같은 위험점수를 기본 비용과 현재 비용으로 각각 판정해 정책 변화만 비교한다.
-        base_y, base_r = thresholds_for(tuple(dict(amount=1000, loss_rate=.8, margin=.10, yellow_loss_cut=.50, yellow_churn=.30).items()), '위험점수_비상장' if E['unlisted'] else '위험점수')
+        base_cost = tuple(dict(amount=1000, loss_rate=.8, margin=.10, yellow_loss_cut=.50, yellow_churn=.30).items())
+        base_y, base_r = MY0['cut'](base_cost) if USE_MY else thresholds_for(base_cost, '위험점수_비상장' if E['unlisted'] else '위험점수')
         previous = F.decide(np.array([A['score']]),base_y,base_r)[0]
         st.markdown(f"**기본 조건 {LIGHT[previous][1]} → 현재 조건 {LIGHT[A['decision']][1]}**")
         st.write(f"외상 {cost['amount']:,}만 원 · 마진 {cost['margin']:.2%} · 정상 거래 이익 {PT['green',0]:,.2f}만 원 · 부도 시 손실 {-PT['green',1]:,.2f}만 원")
@@ -1273,11 +1290,13 @@ if STEP == ON['tab_st']:
             x=alt.X('기대손익(만 원):Q'), y=alt.Y('선택:N', sort=None, title=None, axis=alt.Axis(labelLimit=260)),
             color=alt.Color('선택:N', scale=alt.Scale(domain=list(evdf['선택']), range=[GREEN, YELLOW, RED]), legend=None),
             tooltip=['선택', alt.Tooltip('기대손익(만 원):Q', format='+,.0f')]).properties(height=170), width='stretch')
-        score_column = '위험점수_비상장' if E['unlisted'] else '위험점수'
-        cases = TE.loc[TE['target']==1,score_column]
+        if USE_MY:
+            cases = MY0['te_s'][MY0['te_y'] == 1]
+        else:
+            cases = TE.loc[TE['target']==1, '위험점수_비상장' if E['unlisted'] else '위험점수'].values
         hits = int((cases >= A['ty']).sum())
-        st.write(f'현재 선택 모델 · 최종 검증 부실 {len(cases):,}건 중 {hits:,}건 경보 · 재현율 {hits/len(cases):.2%}')
-        st.caption('전략은 판정과 약한 지표에 따른 **규칙 기반 참고 의견**이에요. 이 도구는 시가총액 포함 모델의 기본 비용 기준 부도 재현율이 31.58%인 보조 도구라, '
+        st.write(f'판정 모델({model_name(E, A)}) · 최종 검증용 부도 {len(cases):,}건 중 {hits:,}건 경보 · 재현율 {hits/max(1, len(cases)):.2%}')
+        st.caption('전략은 판정과 약한 지표에 따른 **규칙 기반 참고 의견**이에요. 위 재현율처럼 부도를 다 잡지 못하는 보조 도구라, '
                    '최종 결정은 거래 이력·현장 정보·유료 신용조회와 함께 내리세요.')
 
         strategy_rep = views.strategy_document(E,A,S,cost,LIGHT[A['decision']][1],reasons)
@@ -1307,8 +1326,8 @@ if STEP == ON['tab_rep']:
         c2.download_button('거래 전략 보고서 내려받기 (PDF)',strategy_pdf,f'거래전략_{E["name"]}.pdf','application/pdf',on_click='ignore')
         allrows = []
         for n_, e_ in st.session_state['companies'].items():
-            a_ = summary(e_)
-            allrows.append({'거래처명': n_, '입력 방식': e_['source'], '판정': LIGHT[a_['decision']][1],
+            a_ = judge(e_) if USE_MY else summary(e_)
+            allrows.append({'거래처명': n_, '입력 방식': e_['source'], '판정 모델': model_name(e_, a_), '판정': LIGHT[a_['decision']][1],
                             '모델이 본 부도 위험(%)': round(a_['score'] * 100, 2), '위험도 상위(%)': round(a_['rank'], 1),
                             '추천 전략': strategy(e_, a_)['headline']})
         st.download_button('📥 분석 목록 전체 요약 (CSV)', pd.DataFrame(allrows).to_csv(index=False).encode('utf-8-sig'),
@@ -1475,6 +1494,7 @@ def builder_data():
 B.init()
 RAW0, BASE0 = builder_data()
 b_raw, b_base, b_token = B.source(RAW0, BASE0)
+st.session_state['b_token_now'] = b_token
 REF = {p: (d['위험점수'].values, d['target'].values) for p, d in [('훈련용', TR), ('판별용', VA), ('최종 검증용', TE)]}
 REF['cut'] = (T_Y, T_R)
 if STEP == ON['b1']:
@@ -1663,6 +1683,8 @@ if STEP in (13, 14, 15, 16):
                      help='고른 모델의 위험점수와, 그 모델의 판별용에서 찾은 노랑·빨강 기준으로 판정해요. 질문 5가지 재무지표 분석은 모델과 상관없이 같아요.')
             if MY0 and not USE_MY:
                 st.caption(f'내 모델 = {MY0["name"]} (⑨ 성과 비교에서 바꿀 수 있어요)')
+            if MY0 and MY0['stale']:
+                st.warning('⚠️ 내 모델은 **이전 설정으로 학습한 모델**이에요 (지금 ②–⑧ 설정과 달라요). ⑧에서 다시 학습하면 지금 설정이 반영돼요. 비용 가정만 바꾼 경우엔 재학습 없이 기준값만 다시 계산해요.')
             if not MY0:
                 st.caption('⑧ 모델 학습에서 직접 모델을 학습하면 여기서 내 모델을 고를 수 있어요.')
             elif USE_MY:

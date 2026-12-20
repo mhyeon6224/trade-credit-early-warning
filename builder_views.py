@@ -79,15 +79,13 @@ def settings():
 
 
 # ---------------- 데이터 ----------------
-@st.cache_data(show_spinner=False, max_entries=3)
-@st.cache_data(show_spinner=False, max_entries=4)
+@st.cache_data(show_spinner=False, max_entries=3)   # 파일 내용(바이트)으로 캐시
 def from_upload(data, name):
     """올린 파일을 Kaggle 파일과 같은 형식으로 읽는다. 열 이름은 X 코드·한국어 이름 모두 인식하고,
     숫자인데 글자로 저장된 값(1,000 / 13.5% / ₩)은 숫자로 바꾼다."""
     df = pd.read_excel(io.BytesIO(data)) if name.lower().endswith(('xlsx', 'xls')) else pd.read_csv(io.BytesIO(data))
     ren, rows, notes = F.match_columns(df.columns, RAW_COLS)
     df = df[list(ren)].rename(columns=ren)
-    st.session_state['b_upload_map'] = (rows, notes)
     miss = [c for c in RAW_COLS if c not in df]
     if miss:
         raise ValueError(f'필요한 열 {len(miss)}개가 없어요: ' + ', '.join(f'{c}({F.NAMES[c]})' if c in F.NAMES else c for c in miss))
@@ -98,7 +96,15 @@ def from_upload(data, name):
             conv[c] = int(df[c].notna().sum())
     df = df[RAW_COLS].dropna(subset=['company_name', 'status_label', 'year'])
     df['status_label'] = df['status_label'].astype(str).str.strip().str.lower()
-    return df, conv
+    df['status_label'] = df['status_label'].replace({'정상': 'alive', '부도': 'failed', '0': 'alive', '1': 'failed'})
+    bad = sorted(set(df['status_label']) - {'alive', 'failed'})
+    if bad:   # 모르는 라벨을 정상(0)으로 넣지 않는다
+        raise ValueError('status_label은 alive(정상) / failed(부도)만 쓸 수 있어요. 모르는 값: ' + ', '.join(bad[:5]))
+    dup = int(df.duplicated(['company_name', 'year']).sum())
+    if dup:
+        df = df.drop_duplicates(['company_name', 'year'], keep='last')
+        notes = notes + [f'같은 기업·연도가 {dup:,}행 겹쳐서 마지막 행만 남겼어요.']
+    return df, conv, (rows, notes)
 
 
 @st.cache_data(show_spinner=False, max_entries=3)
@@ -120,7 +126,7 @@ def source(default_raw, default_base):
         return default_raw, default_base, 'kaggle'
     data, name = st.session_state['up_file']
     try:
-        raw, _ = from_upload(data, name)
+        raw, _, _ = from_upload(data, name)
         return raw, to_ratios(raw), name + str(len(data))
     except Exception:
         return default_raw, default_base, 'kaggle'
@@ -261,7 +267,11 @@ def active(cost):
             c = [k for k in feats if k in b]
             x[c] = x[c].clip(lower=b.loc['lo', c], upper=b.loc['hi', c], axis=1)
         return float(m.predict_proba(x)[:, 1][0])
-    return dict(name=name, score=score, ty=ty, tr=tr, va_s=va_s, va_y=va_y, feats=feats)
+    def cut(cost_items):   # 다른 비용 가정에서의 노랑·빨강 기준 (재학습 없이)
+        return thresholds(R['stamp'], name, tuple(cost_items), va_s, va_y)
+    stale = R['settings'] != settings() or R.get('token') != st.session_state.get('b_token_now', R.get('token'))
+    return dict(name=name, score=score, ty=ty, tr=tr, va_s=va_s, va_y=va_y, feats=feats, cut=cut, stale=stale,
+                te_s=R['scores'][name]['최종 검증용'], te_y=np.asarray(R['y']['최종 검증용']))
 
 
 def best_model(R, cost):
@@ -291,10 +301,12 @@ def step_data(default_raw, default_base):
         up = st.file_uploader('CSV·XLSX 파일 (열: company_name, status_label, year, X1~X18)', type=['csv', 'xlsx', 'xls'], key='b_upload')
         if up is not None:
             try:
-                _, conv = from_upload(up.getvalue(), up.name)
+                _, conv, (rows_m, notes_m) = from_upload(up.getvalue(), up.name)
+                st.session_state['b_upload_map'] = (rows_m, notes_m)
                 st.success(f'{up.name} 불러오기 완료' + (f' · 글자로 저장된 숫자 열 {len(conv)}개를 숫자로 바꿨어요' if conv else ''))
             except Exception as exc:
-                st.error(f'파일을 읽지 못했어요: {exc}. 기본 데이터로 진행해요.')
+                st.session_state['b_upload_map'] = ([], [])
+                st.error(f'파일을 읽지 못했어요: {exc}. **지금은 기본 데이터(Kaggle)를 쓰는 중**이에요.')
             rows, notes = st.session_state.get('b_upload_map', ([], []))
             for n in notes:
                 st.warning(n)
@@ -644,7 +656,8 @@ def step_results(cost, ref):
         st.dataframe(fit.style.format('{:,.2f}'))
         st.caption('차이가 0.05보다 크면 훈련용에만 맞춘(과적합) 신호로 봐요. 깊이·잎 크기를 바꿔 학습하면서 이 차이를 비교해 보세요.')
     with t1:
-        ms = st.multiselect('지표', show[:6], default=['정밀도', '재현율', 'F1', 'ROC-AUC'], key='b_res_ms')
+        st.session_state.setdefault('b_res_ms', ['정밀도', '재현율', 'F1', 'ROC-AUC'])
+        ms = st.multiselect('지표', show[:6], key='b_res_ms')
         long = T[ms].reset_index(names='모델').melt('모델', var_name='지표', value_name='값')
         fig = px.bar(long, x='지표', y='값', color='모델', barmode='group', text_auto='.2f')
         fig.update_layout(height=420, yaxis_range=[0, 1.1], legend=dict(orientation='h', y=-.2))
