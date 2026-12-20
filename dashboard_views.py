@@ -220,8 +220,8 @@ def generate(context, token):
 def strategy_document(entry, analysis, strategy, cost, verdict, reasons):
     st.markdown('#### 거래 조건 시뮬레이션')
     # 선금은 미회수 원금만 줄인다고 가정한다. 사이드바의 담보 효과와 중복 계산하지 않는다.
-    advance=st.slider('선금 비율(%) · 협상 시나리오',0,100,dict(green=10,yellow=40,red=100)[analysis['decision']],5,
-                      key='advance_'+analysis['decision'])
+    st.session_state.setdefault('advance_'+analysis['decision'],dict(green=10,yellow=40,red=100)[analysis['decision']])
+    advance=st.slider('선금 비율(%) · 협상 시나리오',0,100,step=5,key='advance_'+analysis['decision'])
     amount=cost['amount']
     upfront=amount*advance/100
     exposure=amount-upfront

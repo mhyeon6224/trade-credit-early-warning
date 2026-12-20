@@ -109,11 +109,14 @@ def source(default_raw, default_base):
     if st.session_state.get('b_source', '기본') == '기본':
         return default_raw, default_base, 'kaggle'
     up = st.session_state.get('b_upload')
-    if up is None:
+    if up is not None:   # 다른 단계로 가면 업로드 위젯 값이 사라지므로 내용을 따로 보관
+        st.session_state['up_file'] = (up.getvalue(), up.name)
+    if 'up_file' not in st.session_state:
         return default_raw, default_base, 'kaggle'
+    data, name = st.session_state['up_file']
     try:
-        raw, _ = from_upload(up.getvalue(), up.name)
-        return raw, to_ratios(raw), up.name + str(up.size)
+        raw, _ = from_upload(data, name)
+        return raw, to_ratios(raw), name + str(len(data))
     except Exception:
         return default_raw, default_base, 'kaggle'
 
@@ -303,6 +306,19 @@ def step_data(default_raw, default_base):
         st.dataframe(pd.DataFrame({'행 수': base['target'].value_counts().rename({0: '0 (정상·부도 이전 연도)', 1: '1 (부도 직전 재무제표)'})}))
 
 
+@st.cache_data(show_spinner=False, max_entries=8)
+def eda_tables(_d, key):
+    info = pd.DataFrame({'자료형': _d.dtypes.astype(str), '결측 수': _d.isna().sum(), '결측 비율(%)': _d.isna().mean() * 100,
+                         '고유값 수': _d.nunique()})
+    info['구분'] = np.where(info['자료형'].str.contains('int|float'), '수치형', '범주형(식별자·라벨)')
+    return info, int(_d[CAND].isna().sum().sum()), int(_d.duplicated(['company_name', 'year']).sum())
+
+
+@st.cache_data(show_spinner=False, max_entries=16)
+def corr_of(_d, key, cols, meth):
+    return _d[list(cols)].corr(method=meth)
+
+
 def step_eda(base, token):
     s = settings()
     part = split(base, token, s)
@@ -310,14 +326,13 @@ def step_eda(base, token):
     scope = st.radio('탐색 범위', ['훈련용만 (추천)', '전체'], key='b_eda_scope', horizontal=True,
                      help='모델 평가에 쓰는 판별용·최종 검증용을 미리 보면 정보가 새어요. 그래서 기준은 훈련용만 봐요.')
     d = base[part == '훈련용'] if scope.startswith('훈련') else base
+    key = (token, s['b_split'], s['b_train_end'], s['b_valid_end'], s['b_ratio'], s['b_seed'], scope)
+    info, n_miss, n_dup = eda_tables(d, key)
     c = st.columns(4)
-    for col, (k, v) in zip(c, [('행 수', len(d)), ('변수 수', len(CAND)), ('결측치(계산 불가) 수', int(d[CAND].isna().sum().sum())),
-                               ('중복 행(같은 기업·연도)', int(d.duplicated(['company_name', 'year']).sum()))]):
+    for col, (k, v) in zip(c, [('행 수', len(d)), ('변수 수', len(CAND)), ('결측치(계산 불가) 수', n_miss),
+                               ('중복 행(같은 기업·연도)', n_dup)]):
         col.metric(k, f'{v:,}')
     with st.expander('📋 변수 목록과 자료형', expanded=True):
-        info = pd.DataFrame({'자료형': d.dtypes.astype(str), '결측 수': d.isna().sum(), '결측 비율(%)': d.isna().mean() * 100,
-                             '고유값 수': d.nunique()})
-        info['구분'] = np.where(info['자료형'].str.contains('int|float'), '수치형', '범주형(식별자·라벨)')
         l, r = st.columns([1.6, 1])
         l.dataframe(info.style.format({'결측 비율(%)': '{:,.2f}', '결측 수': '{:,.0f}', '고유값 수': '{:,.0f}'}), height=330)
         fig = px.pie(info, names='구분', title='변수 유형 분포', color_discrete_sequence=['#3568D4', '#EAB308'])
@@ -326,9 +341,11 @@ def step_eda(base, token):
     with st.expander('📊 내가 고르는 그래프', expanded=True):
         a, b, c3, d4 = st.columns(4)
         kind = a.selectbox('그래프 유형', ['히스토그램', '상자그림', '산점도', '막대그래프(집단 평균)', '선그래프(연도별 중앙값)'], key='b_eda_kind')
-        x = b.selectbox('X 변수', CAND, index=CAND.index('자기자본비율'), key='b_eda_x')
-        y = c3.selectbox('Y 변수 (산점도)', CAND, index=CAND.index('총자산순이익률(ROA)'), key='b_eda_y', disabled=kind != '산점도')
-        by = d4.toggle('정상 vs 부도 직전 색 구분', True, key='b_eda_color')
+        for k_, v_ in [('b_eda_x', '자기자본비율'), ('b_eda_y', '총자산순이익률(ROA)'), ('b_eda_color', True)]:
+            st.session_state.setdefault(k_, v_)   # 기본값은 상태에 두어 단계를 오가도 유지
+        x = b.selectbox('X 변수', CAND, key='b_eda_x')
+        y = c3.selectbox('Y 변수 (산점도)', CAND, key='b_eda_y', disabled=kind != '산점도')
+        by = d4.toggle('정상 vs 부도 직전 색 구분', key='b_eda_color')
         v = d[['year', 'target', x, y]].copy()
         lo, hi = v[x].quantile([.01, .99])
         v = v[v[x].between(lo, hi) | v[x].isna()]
@@ -356,7 +373,7 @@ def step_eda(base, token):
         meth = st.radio('상관계수', ['spearman', 'pearson'], key='b_eda_corr', horizontal=True,
                         format_func=lambda m: {'spearman': '스피어만 순위상관 (추천: 분포가 치우쳐 있어 순위로 봄)', 'pearson': '피어슨 상관'}[m])
         cols = list(st.session_state['b_feats']) + ['target']
-        cm = d[cols].corr(method=meth)
+        cm = corr_of(d, key, tuple(cols), meth)
         fig = px.imshow(cm, text_auto='.2f', color_continuous_scale='RdBu_r', zmin=-1, zmax=1, aspect='auto')
         fig.update_layout(height=620)
         chart(fig)
@@ -634,7 +651,9 @@ def step_results(cost, ref):
             fig.update_layout(title=n, height=300, yaxis_autorange='reversed', margin=dict(t=50, b=10))
             chart(fig, pane=cols[i % 2], key=f'b_cm_{n}')
     with t4:
-        n = st.selectbox('모델', list(R['models']), index=list(R['models']).index(best), key='b_imp_model')
+        if st.session_state.get('b_imp_model') not in R['models']:
+            st.session_state['b_imp_model'] = best
+        n = st.selectbox('모델', list(R['models']), key='b_imp_model')
         est = R['models'][n][-1]
         if hasattr(est, 'feature_importances_'):
             v = pd.Series(est.feature_importances_ * 100, index=R['feats']).sort_values()
@@ -651,7 +670,9 @@ def step_results(cost, ref):
             chart(fig)
         st.caption(note)
     st.divider()
-    st.selectbox('⑭ 신호등 결과에서 함께 볼 내 모델', list(R['models']), index=list(R['models']).index(best), key='b_pick',
+    if st.session_state.get('b_pick') not in R['models']:
+        st.session_state['b_pick'] = best
+    st.selectbox('⑭ 신호등 결과에서 함께 볼 내 모델', list(R['models']), key='b_pick',
                  help='기본은 판별용 이익이 가장 큰 모델이에요(우리 방법과 같은 선택 기준).')
     st.success('⑭ 신호등 결과에서 추천 모델과 이 모델의 판정을 나란히 보고, 이 모델 기준 전략·보고서도 내려받을 수 있어요.')
 
