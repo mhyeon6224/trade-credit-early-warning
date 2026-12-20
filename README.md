@@ -3,7 +3,7 @@
 중소기업 사장님이 **외상·어음 거래를 하기 전에** 상대 기업의 재무 안정성으로 부도 위험을 보고,
 **오분류 비용**(못 받는 손실 vs 놓친 이익)을 고려해 🟢 거래 / 🟡 선금·담보 요구 / 🔴 보류 를 권하는 Streamlit 웹앱.
 
-AI 비즈니스 최종 챌린지(AI Business Challenge) 과제.
+AI 비즈니스 최종 챌린지(AI Business Challenge 2027) 과제 · 경영학과 202543177 문지현
 
 ## 먼저 읽을 문서 (VS Code에서 열고 Ctrl+Shift+V로 미리보기)
 
@@ -46,5 +46,5 @@ streamlit run app.py
 
 1. https://share.streamlit.io 에 GitHub 계정으로 로그인
 2. **Create app** → 이 저장소, 브랜치 `main`, 파일 `app.py`
-3. Advanced settings에서 Python 버전 선택 (모델은 scikit-learn 1.9.0으로 저장 → `requirements.txt`와 같은 버전 유지)
+3. Advanced settings에서 Python 3.11 선택 (깨끗한 3.11 가상환경에서 `requirements.txt`만 설치해 앱 테스트를 통과함. 모델은 scikit-learn 1.9.0으로 저장 → 같은 버전 유지)
 4. Deploy

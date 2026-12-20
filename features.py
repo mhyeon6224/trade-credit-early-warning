@@ -315,13 +315,17 @@ def total_profit(decision, y, **cost):
 def best_thresholds(score, y, grid=None, allow_yellow=True, **cost):
     """컷오프 결정: 판별용 데이터에서 총이익이 가장 큰 (노랑, 빨강) 기준값 조합을 찾는다.
 
-    후보 기준값(점수 분위수 150개)의 모든 (노랑, 빨강) 쌍에 대해 total_profit과 같은 총이익을 계산해 최댓값을 고른다.
+    후보 기준값(점수 분위수 200개 + 양 끝)의 모든 (노랑, 빨강) 쌍에 대해 total_profit과 같은 총이익을 계산해 최댓값을 고른다.
     allow_yellow=False면 노랑 = 빨강인 거래/보류 2단계 컷오프 하나만 찾는다.
     반환: (총이익, 노랑 기준, 빨강 기준)
     """
     score = np.asarray(score); y = np.asarray(y)
     if grid is None:
-        grid = np.unique(np.quantile(score, np.linspace(0.5, 0.999, 150)))
+        # 후보 = 하위 0~50% 분위 50개 + 기존 50~99.9% 분위 150개 + (최댓값보다 큰 값).
+        # 양 끝을 넣어 '전부 보류'(최솟값 = 모두 경보)와 '전부 거래'(최댓값 초과 = 아무도 경보 안 함)도
+        # 후보로 비교한다. 그래야 모델 기준이 이 두 극단보다 나은지 탐색 안에서 확인된다.
+        grid = np.unique(np.r_[np.quantile(score, np.linspace(0, 0.5, 50)),
+                               np.quantile(score, np.linspace(0.5, 0.999, 150)), score.max() + 1e-9])
     pt = payoff_table(**cost)
     # 기준값별 '점수 < t' 인 정상/부도 수를 한 번에 센다 (이중 반복문 대신 누적 개수 -> 빠름)
     s0, s1 = np.sort(score[y == 0]), np.sort(score[y == 1])
@@ -391,4 +395,8 @@ if __name__ == '__main__':   # 간단한 자체 점검
     assert [fmt(v) for v in (0.913, 62.0, 48789, -97100.0, 0.8, 0.004, float('nan'))] == ['0.91', '62', '48,789', '-97,100', '0.80', '0', '-']
     t = rowspan_table(['질문', '지표'], [('Q1', [['a'], ['b']]), ('Q2', [['c']])])
     assert t.count('<tr>') == 4 and t.count('rowspan="2"') == 1 and t.count('rowspan="1"') == 1
+    # 기준값 후보 양 끝: 부도가 너무 비싸면 '전부 보류'(이익 0), 너무 싸면 '전부 거래'가 골라져야 한다
+    sc, yy = np.array([.1, .2, .3, .4]), np.array([1, 1, 0, 1])
+    assert best_thresholds(sc, yy, **dict(DEFAULT_COST, loss_rate=1.0, margin=0.01))[0] == 0          # 전부 보류
+    assert best_thresholds(sc, np.zeros(4, int), **DEFAULT_COST)[0] == 4 * payoff_table(**DEFAULT_COST)[('green', 0)]   # 전부 거래
     print('features.py self-check ok')
