@@ -1,4 +1,4 @@
-"""노트북 02의 최종 검증 결과와 거래 전략을 표시한다."""
+"""02_모델링 파일의 최종 검증 결과와 거래 전략을 표시한다."""
 import html
 import json
 import os
@@ -32,6 +32,10 @@ def appearance():
         .stApp button:not([kind="primary"]):not([kind="primaryFormSubmit"]) {color:#e7eefb;background-color:#223554;border-color:#455c80}
         .stApp button:hover {border-color:#8ebcff}
         .stApp button[role="tab"] {background:transparent!important}
+        .stApp [data-baseweb="tab-list"] {background:#1d2b44}
+        .stApp button[role="tab"][aria-selected="true"] {background:#2d4470!important;box-shadow:none}
+        .stApp :is([data-testid="stMetric"],[data-testid="stExpander"] details) {background:#1d2b44;border-color:#415575}
+        [data-testid="stSidebar"] {border-right-color:#2c3d5c}
         .stApp :is([data-baseweb="select"]>div,[data-baseweb="input"],[data-baseweb="base-input"],input,textarea,
           [data-testid="stNumberInputContainer"],[data-testid="stText"]) {color:#eef4ff!important;background-color:#243652!important;-webkit-text-fill-color:#eef4ff}
         .stApp [data-baseweb="select"] svg {fill:#eef4ff}
@@ -45,6 +49,7 @@ def appearance():
 
 def chart(fig, *, pane=None, **kwargs):
     # 각 차트의 신호등 색과 범례는 유지하고 글자, 축과 바탕색만 바꾼다.
+    fig.update_layout(font_family="'Pretendard Variable', Pretendard, 'Noto Sans KR', sans-serif")
     if st.session_state.get('dark_mode'):
         fig.update_layout(template='plotly_dark',paper_bgcolor='#18243a',plot_bgcolor='#18243a',
                           font_color='#e7eefb',hoverlabel=dict(bgcolor='#243652',font_color='#ffffff'))

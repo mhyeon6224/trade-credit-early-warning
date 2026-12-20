@@ -1,5 +1,9 @@
 [theme]
 primaryColor = "#3568D4"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#EEF2FA"
+backgroundColor = "#F7FAFF"
+secondaryBackgroundColor = "#EAF1FD"
 textColor = "#1F2937"
+baseRadius = "14px"
+
+[theme.sidebar]
+backgroundColor = "#EEF3FC"

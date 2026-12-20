@@ -1,5 +1,5 @@
 # 제출용 PDF 만들기. 저장소 맨 위 폴더에서 실행: python report/제출용_PDF/make_pdfs.py
-# 노트북 3개(실행 결과 포함) + 코드(app.py, features.py)를 PDF로 만든다. 발표 PPT는 미리캔버스에서 제작·PDF로 내려받음.
+# 노트북 3개(실행 결과 포함) + 코드(app.py, dashboard_views.py, features.py)를 PDF로 만든다. 발표 PPT는 미리캔버스에서 제작·PDF로 내려받음.
 # 필요: Chrome(또는 Edge), PowerPoint(Windows). 노트북은 이미 실행된 상태 그대로 변환한다.
 import html, os, subprocess, sys, tempfile
 from pathlib import Path
@@ -35,7 +35,7 @@ from pygments.formatters import HtmlFormatter
 from pygments.lexers import PythonLexer
 fmt = HtmlFormatter(linenos='inline', style='default')
 body = ''.join(f'<h2>{name}</h2>' + highlight((ROOT / name).read_text(encoding='utf-8'), PythonLexer(), fmt)
-               for name in ['app.py', 'features.py'])
+               for name in ['app.py', 'dashboard_views.py', 'features.py'])
 page = (f'<html><head><meta charset="utf-8"><title>코드</title><style>{fmt.get_style_defs(".highlight")}'
         'body{font-family:"Malgun Gothic",sans-serif} pre{font-family:Consolas,"Malgun Gothic",monospace;font-size:9pt;'
         'white-space:pre-wrap;word-break:break-all} h2{page-break-before:always} h2:first-of-type{page-break-before:auto}'

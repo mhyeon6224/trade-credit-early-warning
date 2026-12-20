@@ -30,13 +30,35 @@ COLOR = {'green': GREEN, 'yellow': YELLOW, 'red': RED}
 
 # ---------------- 화면 스타일 (카드형 레이아웃) ----------------
 st.markdown(f"""<style>
+@import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css');
+.stApp, .stApp button, .stApp input, .stApp textarea {{font-family: 'Pretendard Variable', Pretendard, 'Noto Sans KR', 'Malgun Gothic', sans-serif;}}
+.stApp {{background: linear-gradient(180deg, #F3F7FF 0%, #FFFCF5 100%) fixed;}}
+.stApp :is(h1, h2, h3, h4) {{font-weight: 800; letter-spacing: -.01em;}}
 .block-container {{padding-top: 2.2rem; max-width: 1200px;}}
 button[data-baseweb="tab"] p {{font-size: 1.02rem; font-weight: 600;}}
-.hero {{background: linear-gradient(135deg, {NAVY} 0%, {BLUE} 100%); color: #fff; padding: 28px 32px; border-radius: 18px; margin-bottom: 14px;}}
+/* 탭: 알약 모양 */
+[data-baseweb="tab-list"] {{gap: 6px; background: #EAF1FD; padding: 5px; border-radius: 999px;}}
+[data-baseweb="tab-highlight"], [data-baseweb="tab-border"] {{display: none;}}
+button[data-baseweb="tab"] {{border-radius: 999px; padding: 6px 16px; transition: background .15s;}}
+button[data-baseweb="tab"]:hover {{background: rgba(255,255,255,.7);}}
+button[data-baseweb="tab"][aria-selected="true"] {{background: #fff; box-shadow: 0 2px 8px rgba(27,42,89,.12);}}
+button[data-baseweb="tab"][aria-selected="true"] p {{color: {NAVY}; font-weight: 800;}}
+/* 버튼: 둥글게 + 호버 */
+.stButton button, .stDownloadButton button, .stFormSubmitButton button {{border-radius: 999px; padding: .45rem 1.2rem; font-weight: 700; transition: transform .12s, box-shadow .12s;}}
+.stButton button:hover, .stDownloadButton button:hover, .stFormSubmitButton button:hover {{transform: translateY(-1px); box-shadow: 0 6px 16px rgba(53,104,212,.22);}}
+/* 카드형 묶음 */
+[data-testid="stExpander"] details {{border-radius: 16px; background: #fff; box-shadow: 0 2px 10px rgba(27,42,89,.05);}}
+[data-testid="stMetric"] {{background: #fff; border: 1px solid #E3E8F4; border-radius: 16px; padding: 12px 16px; box-shadow: 0 2px 10px rgba(27,42,89,.05);}}
+[data-testid="stSidebar"] {{border-right: 1px solid #DCE5F5;}}
+[data-testid="stSidebar"] .stButton button {{border-radius: 14px; padding: .3rem .5rem;}}
+[data-testid="stSidebar"] hr {{margin: .8rem 0; border-color: #D5E0F3;}}
+.hero {{position: relative; overflow: hidden; background: linear-gradient(135deg, {NAVY} 0%, {BLUE} 100%); color: #fff; padding: 28px 32px; border-radius: 22px; margin-bottom: 14px; box-shadow: 0 10px 26px rgba(27,42,89,.18);}}
+.hero::after {{content: '🟢 🟡 🔴'; position: absolute; right: 26px; top: 20px; font-size: 1.15rem; letter-spacing: 3px; background: rgba(255,255,255,.16); padding: 5px 12px; border-radius: 999px;}}
 .hero h1 {{color: #fff; margin: 0; font-size: 2.1rem; line-height: 1.25;}}
 .hero p {{color: #DCE5FA; margin: .45rem 0 0; font-size: 1.05rem;}}
 .hero .tag {{display: inline-block; background: rgba(255,255,255,.16); padding: 3px 12px; border-radius: 999px; font-size: .82rem; margin-bottom: 10px;}}
-.card {{background: #fff; border: 1px solid #E3E8F4; border-radius: 14px; padding: 16px 18px; box-shadow: 0 1px 4px rgba(27,42,89,.07); height: 100%;}}
+.card {{background: #fff; border: 1px solid #E3E8F4; border-radius: 16px; padding: 16px 18px; box-shadow: 0 4px 14px rgba(27,42,89,.07); height: 100%; transition: transform .15s, box-shadow .15s;}}
+.card:hover {{transform: translateY(-2px); box-shadow: 0 8px 20px rgba(27,42,89,.12);}}
 .card h4 {{margin: .15rem 0 .35rem; color: {NAVY}; font-size: 1.05rem;}}
 .card p {{margin: 0; color: #4B5563; font-size: .92rem;}}
 .step {{font-size: .74rem; font-weight: 800; color: {BLUE}; letter-spacing: .08em;}}
@@ -920,8 +942,8 @@ with tab_res:
     d = A['decision']; icon, title, msg = LIGHT[d]
     c1, c2 = st.columns([1, 1.4])
     with c1:
-        fg = '#1F2937' if d == 'yellow' else '#fff'
-        st.markdown(f'<div class="verdict" style="background:{COLOR[d]};color:{fg}"><div style="font-size:3.2rem">{icon}</div>'
+        bg, fg = {'green': ('#DCFCE7', '#14532D'), 'yellow': ('#FEF9C3', '#713F12'), 'red': ('#FEE2E2', '#7F1D1D')}[d]   # 신호등 색의 옅은 배경 + 진한 글자
+        st.markdown(f'<div class="verdict" style="background:{bg};color:{fg};border:2px solid {COLOR[d]}"><div style="font-size:3.2rem">{icon}</div>'
                     f'<div class="big">{title}</div><div>모델 위험점수 <b>{risk_pct(A["score"])}</b></div>'
                     f'<div>전체 기업 중 위험도 상위 {F.fmt(A["rank"])}%</div></div>', unsafe_allow_html=True)
         st.write('')
@@ -940,7 +962,7 @@ with tab_res:
     if E['unlisted']:
         st.caption('시가총액 없이 14개 지표로 진단했어요(시가총액 제외 모델, 판별 성능이 15개 모델보다 낮아요). 두 모델 모두 미국 상장기업 데이터로 학습해서, 실제 비상장기업에서의 성능은 확인되지 않았어요.')
     if E['row'].get('흑자여부', 0) == 1 and (d != 'green' or A['n_bad']):
-        # 판정에는 반영하지 않는 참고 안내 (규칙을 판정에 넣으면 정상 기업도 많이 노랑이 되어 이익이 줄었음, 02 노트북 7-5)
+        # 판정에는 반영하지 않는 참고 안내 (규칙을 판정에 넣으면 정상 기업도 많이 노랑이 되어 이익이 줄었음, 02_모델링 파일 7-6)
         st.warning('**참고: 흑자 기업이에요.** 순이익만 보고 안심하지 마세요. '
                    f'훈련용(1999–2009) 부도 직전 기업의 {PROFIT_DEFAULT_SHARE:.0f}%가 흑자였어요. '
                    f'모델은 흑자인데 부도한 기업을 잘 잡지 못해요(최종 검증용 {PD_N}곳 중 {PD_HIT}곳). 이 안내는 판정에 반영되지 않아요.')
@@ -1149,7 +1171,7 @@ with tab_perf:
     st.caption('금액 = 건수 × 1건당 결과. 🟢인데 실제 부도 = 놓친 부도(외상 손실). 🔴인데 실제 정상 = 잘못 막은 정상 거래처(금액 0, 마진 기회손실). '
                f'🟡는 손실을 {cost["yellow_loss_cut"]:.0%} 줄이는 대신 정상 거래처 {cost["yellow_churn"]:.0%}가 떠나요.')
     if (OUT / 'figures' / '05_혼동행렬_모델별.png').exists():
-        with st.expander('모델 4종 혼동행렬: 컷오프 0.50 vs 판별용 컷오프 (노트북 02, 기본 비용 가정)'):
+        with st.expander('모델 4종 혼동행렬: 컷오프 0.50 vs 판별용 컷오프 (02_모델링 파일 7-3, 기본 비용 가정)'):
             st.image(str(OUT / 'figures' / '05_혼동행렬_모델별.png'))
     # 최종 15개 vs 시가총액 제외 모델(14개) — 같은 절차(훈련용 학습, 판별용 기준값), 현재 비용 가정
     from sklearn.metrics import roc_auc_score
@@ -1172,7 +1194,7 @@ with tab_perf:
 - 기업명이 익명이고, 이자비용·현금흐름 항목이 없어 이자보상배율 대신 EBITDA/총부채(Beaver 근사)를 썼어요.
 - 정상 기업의 약 68%(전체 기준)는 2018년 전에 데이터가 끝나요(인수합병·상장폐지 등). 일부 부도가 정상에 섞였을 수 있어요.
 - '모델이 본 부도 위험(%)'은 실제 부도 확률과 딱 맞지 않아요(예: 5% 이상 구간의 실제 부도 비율은 약 20%). 그래서 '확률'이 아니라 **순위**로 해석해요.
-- 불균형(부도 0.70%)은 언더샘플링이나 학습 가중치 대신 **비용 기준 컷오프**로 다뤄요. 판별용 비교에서 그쪽 이익이 가장 컸어요(노트북 02 3-3).
+- 불균형(부도 0.70%)은 언더샘플링이나 학습 가중치 대신 **비용 기준 컷오프**로 다뤄요. 판별용 비교에서 그쪽 이익이 가장 컸어요(02_모델링 파일 3-3).
 - 비용(외상 금액·손실률·마진·이탈률)은 모두 가정이에요. 마진이 크고 손실률이 낮으면 '전부 거래'보다 못할 수 있어요(📊 정책 비교 탭에서 확인).
 - 정답은 '부도 기업의 마지막 재무제표'예요. 실제 파산 신청 연도는 파일에 없어서 **대리 지표**예요.
 - **흑자인데 부도한 기업**을 잘 잡지 못해요(최종 검증용 {PD_N}곳 중 {PD_HIT}곳, 현재 기준값). 흑자 기업 안내는 참고용이에요.
