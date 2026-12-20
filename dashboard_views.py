@@ -12,7 +12,68 @@ import plotly.graph_objects as go
 import streamlit as st
 
 
-def evaluation(metrics):
+import features as F
+
+
+def appearance():
+    # 화면에서만 적용한다. 내려받는 문서는 인쇄용 흰 배경을 유지한다.
+    if st.sidebar.toggle('다크 모드', key='dark_mode'):
+        st.html("""<style>
+        .stApp, [data-testid="stHeader"], [data-testid="stMain"] {background:#101827;color:#e7eefb}
+        [data-testid="stSidebar"] {background:#172339;color:#e7eefb}
+        .stApp :is(h1,h2,h3,h4,h5,h6,label,[data-testid="stMetricValue"],[data-testid="stExpander"] summary,
+          [data-testid="stMarkdownContainer"],[data-testid="stCaptionContainer"],[data-testid="stWidgetLabel"],
+          [data-testid="stTable"],[data-testid="stTable"] td,[data-testid="stTable"] th) {color:#e7eefb}
+        .stApp :is(.card,.who,[data-testid="stAlertContainer"],[data-testid="stFileUploaderDropzone"],
+          [data-testid="stCodeBlock"],[data-testid="stForm"],[data-testid="stExpander"]) {
+          background:#1d2b44;color:#e7eefb;border-color:#415575}
+        .stApp :is(.card h4,.step,a,[role="tab"][aria-selected="true"] p){color:#98c5ff}
+        .stApp :is(.card p,.small){color:#cfdaeb}
+        .stApp button:not([kind="primary"]):not([kind="primaryFormSubmit"]) {color:#e7eefb;background-color:#223554;border-color:#455c80}
+        .stApp button:hover {border-color:#8ebcff}
+        .stApp button[role="tab"] {background:transparent!important}
+        .stApp :is([data-baseweb="select"]>div,[data-baseweb="input"],[data-baseweb="base-input"],input,textarea,
+          [data-testid="stNumberInputContainer"],[data-testid="stText"]) {color:#eef4ff!important;background-color:#243652!important;-webkit-text-fill-color:#eef4ff}
+        .stApp [data-baseweb="select"] svg {fill:#eef4ff}
+        .stApp [data-testid="stSlider"] [role="slider"] {background:#84baff}
+        .stApp [data-testid="stSlider"] [data-testid="stThumbValue"] {color:#aaceff}
+
+        .stApp .hero {background:linear-gradient(125deg,#213660,#2755a7)}
+        .stApp .verdict .big {color:inherit}
+        </style>""")
+
+
+def chart(fig, *, pane=None, **kwargs):
+    # 각 차트의 신호등 색과 범례는 유지하고 글자, 축과 바탕색만 바꾼다.
+    if st.session_state.get('dark_mode'):
+        fig.update_layout(template='plotly_dark',paper_bgcolor='#18243a',plot_bgcolor='#18243a',
+                          font_color='#e7eefb',hoverlabel=dict(bgcolor='#243652',font_color='#ffffff'))
+        fig.update_xaxes(gridcolor='#344866')
+        fig.update_yaxes(gridcolor='#344866')
+        kwargs['theme']=None
+    return (pane if pane is not None else st).plotly_chart(fig, **kwargs)
+
+
+@st.cache_data
+def load_scores():
+    with np.load('outputs/policy_scores.npz',allow_pickle=False) as archive:
+        return {key:archive[key] for key in archive.files}
+
+
+def current_matrices(data, cost):
+    # 판별용에서 노랑과 빨강 경계를 동시에 고른 뒤 최종 검증용에 그대로 적용한다.
+    # 이진 혼동행렬의 양성은 노랑과 빨강을 합친 경보이다.
+    scores = load_scores()
+    y = scores['test']
+    for name, row in data.items():
+        _, cut, red = F.best_thresholds(scores[name+'_va'],scores['validation'],**cost)
+        alert = scores[name+'_te'] >= cut
+        row['cut'] = cut
+        row['red'] = red
+        row['cm'] = [[int(((y==actual)&(alert==pred)).sum()) for pred in (0,1)] for actual in (0,1)]
+
+
+def evaluation(metrics,cost,measure):
     # 실제 예측 점수에서 계산해 저장한 ROC 좌표를 사용한다. 축의 표시 정밀도만 조절한다.
     data = json.loads(Path('outputs/roc.json').read_text(encoding='utf8'))
     names = list(data)
@@ -26,13 +87,26 @@ def evaluation(metrics):
     labels = ['정확도','정밀도','재현율','F1','ROC-AUC']
     baseline = metrics.loc[metrics['구간']=='최종 검증용'].set_index('모델')[labels]
     st.markdown('#### 최종 검증용 15,786건 · 2014–2018년')
-    fixed = st.radio('분류 기준', ['판별용 이익 최대 · 노랑 이상 경보','점수 0.50 이상 경보'],horizontal=True).startswith('점수')
+    mode = st.radio('분류 기준', ['현재 사이드바 비용','기본 비용','점수 0.50 이상 경보'],horizontal=True)
+    fixed = mode.startswith('점수')
+    if mode=='현재 사이드바 비용':
+        current_matrices(data,cost)
+        st.caption(f"거래액 {cost['amount']:,}만 원 · 마진 {cost['margin']:.2%} · 손실률 {cost['loss_rate']:.2%} · 손실 감소 {cost['yellow_loss_cut']:.2%} · 이탈률 {cost['yellow_churn']:.2%}")
+    if st.session_state.get('dark_mode'):
+        colors=dict(zip(names,['#81b8ff','#53d7bd','#ffb96e','#bb9eff']))
     table = baseline.copy()
     # 분류 기준을 바꾸면 같은 혼동행렬에서 네 가지 성과지표를 다시 구한다.
     for n in names:
         tn,fp,fn,tp = np.array(data[n]['fixed' if fixed else 'cm']).ravel()
         table.loc[n,labels[:4]] = [(tn+tp)/(tn+fp+fn+tp),tp/max(1,tp+fp),tp/(tp+fn),2*tp/max(1,2*tp+fp+fn)]
-    st.caption('위 평가 질문은 기본 비용을 사용합니다. 아래 분류 기준은 성과표와 혼동행렬에 적용되며 ROC 곡선은 전체 기준값을 사용합니다. 경보가 없을 때 정밀도는 0으로 표시합니다.')
+    st.caption('선택한 기준을 순위·성과표·혼동행렬에 공통 적용합니다. 경보가 없으면 정밀도는 0입니다. ROC와 AUC는 전체 기준값을 사용하므로 비용을 바꿔도 유지됩니다.')
+    scores=table[measure].sort_values(ascending=False)
+    rank_chart=go.Figure(go.Bar(y=scores.index,x=scores.values,orientation='h',
+        marker_color=[colors[n] for n in scores.index],texttemplate='%{x:.2f}',textposition='outside'))
+    rank_chart.update_layout(yaxis_autorange='reversed',yaxis_automargin=True,xaxis_tickformat='.2f',
+        xaxis_range=[0,max(.01,scores.max()*1.2)],height=290,margin=dict(t=15,b=30))
+    chart(rank_chart)
+    table['경보 기준(%)']=[50. if fixed else data[n]['cut']*100 for n in table.index]
     def roc(selected):
         fig = go.Figure()
         for n in selected:
@@ -54,22 +128,22 @@ def evaluation(metrics):
     with tabs[0]:
         st.dataframe(table.style.format('{:,.2f}'))
         st.download_button('성과지표 CSV 다운로드',table.to_csv().encode('utf-8-sig'),
-                           '모델성과_고정.csv' if fixed else '모델성과_기본.csv','text/csv',on_click='ignore')
+                           f'모델성과_{mode}.csv','text/csv',on_click='ignore')
         chosen = st.multiselect('그래프에 표시할 모델', names,default=names)
         if chosen:
             fig = go.Figure()
             for n in chosen:
-                fig.add_bar(name=n,x=labels,y=table.loc[n].values,marker_color=colors[n],
+                fig.add_bar(name=n,x=labels,y=table.loc[n,labels].values,marker_color=colors[n],
                             texttemplate='%{y:.2f}',textposition='outside')
             fig.update_layout(title='모델별 성과지표',barmode='group',yaxis_range=[0,1.15],
                               yaxis_tickformat='.2f',legend=dict(orientation='h',y=-.2))
-            st.plotly_chart(fig)
-            st.plotly_chart(roc(chosen),key='combined_roc')
+            chart(fig)
+            chart(roc(chosen),key='combined_roc')
             st.markdown('#### 혼동행렬 · 실제 부실 152건')
             for i,n in enumerate(chosen):
                 if i%2==0:
                     cols=st.columns(2)
-                cols[i%2].plotly_chart(matrix(n),key='all_'+n)
+                chart(matrix(n),pane=cols[i%2],key='all_'+n)
         else:
             st.info('표시할 모델을 하나 이상 선택하세요.')
     for tab,n,description in zip(tabs[1:],names,details):
@@ -79,8 +153,8 @@ def evaluation(metrics):
             for col,k in zip(st.columns(5),labels):
                 col.metric(k,f'{table.loc[n,k]:.2f}')
             l,r=st.columns(2)
-            l.plotly_chart(matrix(n),key='single_'+n)
-            r.plotly_chart(roc([n]),key='roc_'+n)
+            chart(matrix(n),pane=l,key='single_'+n)
+            chart(roc([n]),pane=r,key='roc_'+n)
             tn,fp,fn,tp=np.array(data[n]['fixed' if fixed else 'cm']).ravel()
             st.write(f'실제 부실 152건 중 {tp:,}건을 잡고 {fn:,}건을 놓쳤습니다. 정상 거래처에 대한 경보는 {fp:,}건입니다.')
 
@@ -115,14 +189,14 @@ def explore(train, adjusted, target):
     fig.update_layout(barmode='overlay',xaxis_title=x if kind!='상자그림' else '집단',
                       yaxis_title=y if kind=='산점도' else (x if kind=='상자그림' else '집단 내 비중(%)'),
                       xaxis_tickformat=',.2f',yaxis_tickformat=',.2f',legend=dict(orientation='h',y=-.25))
-    st.plotly_chart(fig)
+    chart(fig)
     st.caption('결측을 제외한 관측치입니다. 범례를 클릭해 집단을 숨기거나 그래프를 드래그해 확대할 수 있습니다.')
 
 
 def generate(context, token):
     # 고정된 Google 주소에 요약만 보낸다. 인증 정보는 URL, 결과 파일, 오류 메시지에서 제외한다.
     prompt = ('한국어로 중소기업 외상거래 검토안을 작성하세요. 아래 판정과 조건은 변경하지 마세요. '
-              '계약 전 질문, 납품 중 점검, 연체 시 대응 각 두 가지를 담당자와 함께 600자 이내 평문으로 제시하세요. '
+              '계약 전 질문, 납품 중 점검, 연체 시 대응 각 두 가지를 담당자와 함께 각 조치를 65자 이내의 전문적인 존댓말 문장으로 작성하세요. 머리말과 제목 없이 단계|실행 제안 형식으로 줄마다 한 개씩 총 여섯 줄을 작성하세요. '
               '없는 수치, 신용등급, 법률 주장, 회수 보장은 만들지 마세요. '+context)
     req=urllib.request.Request('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent',
         # 짧은 검토안이므로 추론 수준을 낮춰 대기 시간을 줄인다.
@@ -132,7 +206,7 @@ def generate(context, token):
         candidate=json.load(response)['candidates'][0]
         if candidate.get('finishReason')!='STOP':
             raise ValueError('incomplete')
-        return ' '.join(p.get('text','') for p in candidate['content']['parts'] if not p.get('thought')).strip()[:1800]
+        return '\n'.join(p.get('text','') for p in candidate['content']['parts'] if not p.get('thought')).strip()[:1800]
 
 
 def strategy_document(entry, analysis, strategy, cost, verdict, reasons):
@@ -199,20 +273,60 @@ def strategy_document(entry, analysis, strategy, cost, verdict, reasons):
     ai=saved[1] if saved and saved[0]==identity else ''
     if ai:
         st.caption('Gemini 초안 · 실제 계약 전 내용 검토 필요')
-        st.text(ai)
+        st.text(ai.replace('|',' · '))
     # 사용자 입력과 AI 응답을 HTML로 실행하지 않고 텍스트로만 출력한다.
     esc=html.escape
-    def items(rows):
-        return ''.join('<p>'+esc(str(row))+'</p>' for row in rows)
+    # 표의 행을 한 번만 구성해 HTML 미리보기와 PDF에서 같은 판단 근거를 제공한다.
+    def table(headers, rows):
+        head=''.join('<th>'+esc(h)+'</th>' for h in headers)
+        body=''.join('<tr>'+''.join('<td>'+esc(str(cell))+'</td>' for cell in row)+'</tr>' for row in rows)
+        return '<table><tr>'+head+'</tr>'+body+'</table>'
+
+    decision = analysis['decision']
+    lead = {'green':'일반 외상 거래를 검토하되, 첫 납품 전 결제 조건과 한도를 확인하십시오.',
+            'yellow':'선금 또는 담보 조건을 합의하고 이행 여부를 확인한 후 출하하십시오.',
+            'red':'신규 외상을 보류하고 전액 입금이 확인된 물량만 출하하십시오.'}[decision]
+    conditions = table(['거래 금액','마진','정상 거래 이익','부도 시 손실'],[[
+        f'{amount:,.2f}만 원', f"{cost['margin']:.2%}", f"{amount*cost['margin']:,.2f}만 원", f"{amount*cost['loss_rate']:,.2f}만 원"]])
+    terms = table(['항목','권고 조건','판단 근거'],strategy['terms'])
+    terms_extra = ''.join('<li>'+esc(v)+'</li>' for v in reasons)
+    risk = '<h2>우선 검토할 재무지표</h2><ul>'+terms_extra+'</ul>' if reasons else ''
+    actions = table(['시점','담당','확인 및 조치 사항'],[(t.split(' · ')[0],t.split(' · ')[1],v.replace('하세요.','하십시오.')) for t,v in steps])
+    cash = table(['선금 비율','선금','외상 잔액','부도 시 잔액 손실'],[
+        [f'{advance}%', f'{upfront:,.2f}만 원', f'{exposure:,.2f}만 원', f'{downside:,.2f}만 원']])
+    extra = table(['취약 영역','권고 조치'],[(q,t) for q,t,_ in strategy['weak']]) if weak else ''
+    ai_table=''
+    if ai:
+        # AI가 구분 기호를 지키지 않아도 문장을 버리지 않고 원문을 보존한다.
+        rows=[]
+        for line in ai.splitlines():
+            if line.strip():
+                cells = [v.strip() for v in line.strip('| ').split('|',1)]
+                rows.append(cells if len(cells)==2 else ['검토 사항',line])
+        ai_table='<h2>Gemini 추가 전략 · 검토용 초안</h2>'+table(['단계','실행 제안'],rows)
     return f"""<!doctype html><html lang="ko"><meta charset="utf-8">
-    <style>body{{font:16px/1.6 sans-serif;color:#233756;max-width:800px;margin:40px auto}}h2{{color:#214880}}@media print{{button{{display:none}}}}</style>
+    <style>body{{font:16px/1.6 sans-serif;color:#233756;background:white;max-width:850px;margin:30px auto;padding:0 16px}}
+    h2{{color:#214880;font-size:18px}}table{{border-collapse:collapse;width:100%}}th,td{{padding:8px;border:1px solid #ced9e8;text-align:left}}
+    th{{background:#193968;color:white}}.verdict{{padding:12px;background:#edf4fc}}@media print{{button{{display:none}}}}</style>
     <body><button onclick="window.print()">인쇄</button><h1>거래 전략 보고서</h1>
-    <p>{esc(entry['name'])} · {esc(verdict)} · 모델 위험점수 {analysis['score']:.2%}</p>
-    <p>{esc(strategy['headline'])}</p>
-    <p>노랑 {analysis['ty']:.2%} / 빨강 {analysis['tr']:.2%} · 거래액 {amount:,.2f}만 원 · 마진 {cost['margin']:.2%} · 손실률 {cost['loss_rate']:.2%} · 손실 감소 {cost['yellow_loss_cut']:.2%} · 이탈률 {cost['yellow_churn']:.2%}</p>
-    <h2>거래 조건과 근거</h2>{items(reasons)}{items(' · '.join(row) for row in strategy['terms'])}
-    {items(' · '.join(row) for row in strategy['weak'])}
-    <h2>선금 협상 예시</h2><p>선금 {advance}% ({upfront:,.2f}만 원) · 잔액 {exposure:,.2f}만 원 · 부도 시 가정 손실 {downside:,.2f}만 원</p>
-    <p>{note}</p><!--page--><h2>단계별 실행 계획</h2>{items(' · '.join(row) for row in steps)}
-    {('<h2>Gemini 추가 전략 · 검토용 초안</h2>'+items(ai.splitlines())) if ai else ''}
-    <p>미국 상장사 마지막 관측연도 기반 모의 진단입니다. 실제 미수금 회수 확률을 의미하지 않습니다. 결제 이력과 신용자료를 함께 검토하세요.</p></body></html>"""
+    <p>{esc(entry['name'])} · 모델 위험점수 {analysis['score']:.2%} · 노랑 {analysis['ty']:.2%} / 빨강 {analysis['tr']:.2%}</p>
+    <div class="verdict"><b>{esc(verdict)}</b>　{lead}</div>
+    <h2>거래 1건의 손익 가정</h2>{conditions}
+    <p>손실률 {cost['loss_rate']:.2%} · 조건부 거래 시 손실 감소율 {cost['yellow_loss_cut']:.2%} · 정상 거래처 이탈률 {cost['yellow_churn']:.2%}</p>
+    <h2>권고 조건과 판단 근거</h2>{terms}
+    <h2>선금 협상 시나리오</h2>{cash}
+    <p>선금을 받은 뒤 남은 외상 잔액에만 손실률을 적용했습니다. 담보 효과는 중복 계산하지 않았습니다.</p>
+    {risk}{extra}<!--page--><h1>거래 실행 계획</h1><p>{esc(entry['name'])} · {esc(verdict)} · 선금 가정 {advance}%</p>
+    {actions}{ai_table}
+    <h2>판단 시 유의사항</h2>
+    <p>미국 상장사 자료로 부도기업의 마지막 관측연도를 추정한 결과입니다. 실제 외상대금 회수 확률과 다를 수 있으므로 결제 이력과 최신 신용자료를 함께 검토하십시오.</p></body></html>"""
+
+
+def vega(spec, **kwargs):
+    # Altair로 작성한 손익 곡선과 정책 비교도 화면 모드에 맞춘다.
+    if st.session_state.get('dark_mode'):
+        spec=spec.configure(background='#18243a').configure_axis(
+            labelColor='#e7eefb',titleColor='#e7eefb',gridColor='#344866').configure_legend(
+            labelColor='#e7eefb',titleColor='#e7eefb')
+        kwargs['theme']=None
+    st.altair_chart(spec,**kwargs)
