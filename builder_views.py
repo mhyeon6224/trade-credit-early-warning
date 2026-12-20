@@ -249,9 +249,10 @@ def active(cost):
     ty, tr = thresholds(R['stamp'], name, tuple(cost.items()), va_s, va_y)
     m, feats, b = R['models'][name], R['feats'], R['bounds']
 
-    def score(row):
+    def score(e):
+        row = e['raw'] if 'raw' in e else e['row']   # 경계 적용 전 비율에 내 모델의 경계만 적용
         x = row.reindex(feats).astype(float).to_frame().T
-        if b is not None:   # shortcut: 입력 행은 이미 우리 1%·99% 경계로 잘린 값, 내 경계를 한 번 더 적용
+        if b is not None:
             c = [k for k in feats if k in b]
             x[c] = x[c].clip(lower=b.loc['lo', c], upper=b.loc['hi', c], axis=1)
         return float(m.predict_proba(x)[:, 1][0])

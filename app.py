@@ -339,8 +339,9 @@ def entry_from_amounts(name, vals, prev, source):
     unl = pd.isna(vals.get('시가총액'))
     v = {**vals, '매출원가': np.nan}                 # 매출원가는 최종 15개에 쓰지 않는 항목
     prev_df = pd.DataFrame([{k: prev.get(k, np.nan) for k in PREV_FIELDS}])
-    r = F.apply_winsor(F.make_ratios(pd.DataFrame([v]), prev=prev_df), art['lims']).iloc[0]
-    return dict(name=name, row=r, unlisted=unl, source=source, amounts=vals, prev=prev, truth=None)
+    r0 = F.make_ratios(pd.DataFrame([v]), prev=prev_df).iloc[0]   # 경계 적용 전 (내 모델은 자기 경계만 적용)
+    r = F.apply_winsor(r0.to_frame().T, art['lims']).iloc[0]
+    return dict(name=name, row=r, raw=r0, unlisted=unl, source=source, amounts=vals, prev=prev, truth=None)
 
 
 def entry_from_example(label):
@@ -352,7 +353,7 @@ def entry_from_example(label):
         truth = '이 기업은 부도기업으로 분류되었지만, 선택한 연도는 마지막 재무제표가 아니라서 정답은 0이에요.'
     else:
         truth = '이 기업은 데이터 기간(1999–2018)에 부도기업으로 분류되지 않았어요(정답 0).'
-    return dict(name=label, row=r, unlisted=False, source='예시 기업', amounts={k: r[k] for k in FIELDS}, prev={}, truth=truth)
+    return dict(name=label, row=r, raw=original.loc[r.name], unlisted=False, source='예시 기업', amounts={k: r[k] for k in FIELDS}, prev={}, truth=truth)
 
 
 def add_entries(entries):
@@ -413,7 +414,14 @@ def read_upload(file):
         df.columns = df.columns.str.strip()
         missing = [k for k in ['거래처명'] + FIELDS if k != '시가총액' and k not in df]
         if missing or not df.columns.is_unique:
-            raise ValueError('양식의 열 이름을 확인하세요. 누락 또는 중복 열 ' + ', '.join(missing))
+            dup_cols = df.columns[df.columns.duplicated()].tolist()
+            raise ValueError('필요한 열이 없어서 진단할 수 없어요. '
+                             + (f'빠진 열 {len(missing)}개: ' + ', '.join(missing) + '. ' if missing else '')
+                             + ('이름이 겹치는 열: ' + ', '.join(dup_cols) + '. ' if dup_cols else '')
+                             + '위의 "📥 양식 CSV 내려받기"로 받은 양식의 열 이름을 그대로 써 주세요 (시가총액·전년_ 열은 비워도 돼요).')
+        extra = [c for c in df.columns if c not in ['거래처명'] + FIELDS + [f'전년_{k}' for k in PREV_FIELDS]]
+        if extra:
+            st.info('양식에 없는 열은 무시했어요: ' + ', '.join(map(str, extra)))
         df = df.replace(r'^\s*$', np.nan, regex=True)
         df['거래처명'] = df['거래처명'].fillna('').astype(str).str.strip()
         dup = df['거래처명'].duplicated(keep=False) & df['거래처명'].ne('')
@@ -445,14 +453,15 @@ def read_upload(file):
         if entries:
             now = pd.DataFrame([e['amounts'] for e in entries]).assign(매출원가=np.nan)
             prev_df = pd.DataFrame([e['prev'] for e in entries])
-            ratios = F.apply_winsor(F.make_ratios(now, prev=prev_df), art['lims'])
+            ratios0 = F.make_ratios(now, prev=prev_df)
+            ratios = F.apply_winsor(ratios0, art['lims'])
             for unl, model in [(False, art['model']), (True, art['model_unlisted'])]:
                 idx = [i for i,e in enumerate(entries) if e['unlisted'] == unl]
                 if idx:
                     scores = model.predict_proba(ratios.loc[idx, list(model.feature_names_in_)])[:,1]
                     for i, score in zip(idx, scores):
                         r = ratios.iloc[i]
-                        entries[i].update(row=r, batch_score=float(score),
+                        entries[i].update(row=r, raw=ratios0.iloc[i], batch_score=float(score),
                                           n_bad=sum(safe_pos(k, r[k]) < 20 for k in F.FEAT))
         result = entries, pd.DataFrame(bad), df, int(dup.sum())
         st.session_state['latest_batch'] = key, result
@@ -475,8 +484,31 @@ def summary(e):
 st.sidebar.divider()
 st.sidebar.selectbox('📌 지금 분석 중인 거래처', list(st.session_state['companies']), key='sel',
                      help='② 데이터 불러오기에서 넣은 거래처 목록이에요. 여기서 바꾸면 ⑬–⑯ 단계가 모두 바뀌어요.')
+st.sidebar.button('➕ 거래처 추가 (② 데이터 불러오기로)', key='side_add', on_click=lambda: goto(2), use_container_width=True)
 E = st.session_state['companies'][st.session_state['sel']]
-A = analyze(E)
+A0 = A = analyze(E)   # A0 = 우리 추천 모델 판정 (나란히 보기용으로 남긴다)
+MY0 = B.active(cost)
+OURS = '⭐ 우리 추천 모델 (랜덤포레스트)'
+JUDGE = [OURS] + (['🛠️ 내가 학습한 모델'] if MY0 else [])   # 이름을 넣지 않아 ⑨에서 모델을 바꿔도 선택이 유지된다
+if st.session_state.get('judge') not in JUDGE:
+    st.session_state['judge'] = OURS
+USE_MY = st.session_state['judge'] != OURS
+
+
+def my_analysis(a, my):
+    """재무 분석(지표·질문 묶음)은 그대로, 위험점수·판정·기대손익만 내 모델 기준으로 바꾼다."""
+    a = dict(a)
+    s_ = my['score'](E)
+    d_ = F.decide(np.array([s_]), my['ty'], my['tr'])[0]
+    zone = F.decide(my['va_s'], my['ty'], my['tr']) == d_
+    p_ = float(my['va_y'][zone].mean()) if zone.sum() >= 20 else float(my['va_y'][np.argsort(np.abs(my['va_s'] - s_))[:400]].mean())
+    a.update(score=s_, decision=d_, ty=my['ty'], tr=my['tr'], rank=(my['va_s'] >= s_).mean() * 100, p_real=p_,
+             ev={k: (1 - p_) * PT[(k, 0)] + p_ * PT[(k, 1)] for k in ['green', 'yellow', 'red']})
+    return a
+
+
+if USE_MY:
+    A = my_analysis(A0, MY0)
 S = strategy(E, A)
 
 
@@ -493,7 +525,7 @@ def show_png(path, width=None):
 def who():
     icon = LIGHT[A['decision']][0]
     st.markdown(f'<div class="who">📌 <b>{html.escape(E["name"])}</b> · {E["source"]} · {icon} {LIGHT[A["decision"]][1]}'
-                f' · 모델 위험점수 {risk_pct(A["score"])}'
+                f' · 판정 모델 {"🛠️ 내 모델(" + MY0["name"] + ")" if USE_MY else "⭐ 우리 추천 모델"} · 위험점수 {risk_pct(A["score"])}'
                 f'{" · 시가총액 제외 모델(14개)" if E["unlisted"] else ""}</div>', unsafe_allow_html=True)
 
 
@@ -647,7 +679,7 @@ st.caption('🧭 분석 과정 ①–⑫ (00_목표설정 → 01_데이터탐색
 st.pills('진행 단계', range(len(STEPS)), format_func=lambda i: STEPS[i], key='nav', on_change=on_nav, label_visibility='collapsed')
 STEP = st.session_state['step']
 KEEP = ('b_upload', 'b_html', 'b_pdf')   # 파일 업로드·다운로드 버튼 값은 다시 넣을 수 없다
-for k_ in [k for k in st.session_state if (k.startswith('b_') and k not in KEEP) or k.startswith('advance_') or k in ('ex_pick', 'my_firm', 'partner', 'in_name', 'in_unl')]:
+for k_ in [k for k in st.session_state if (k.startswith('b_') and k not in KEEP) or k.startswith('advance_') or k in ('judge', 'ex_pick', 'my_firm', 'partner', 'in_name', 'in_unl')]:
     st.session_state[k_] = st.session_state[k_]   # 지금 그리지 않는 단계의 설정도 유지
 st.markdown('<style>' + ', '.join(f'.st-key-pane{i}, div:has(> .st-key-pane{i})' for i in range(len(STEPS)) if i != STEP) + ' {display: none;}</style>',   # 감싼 div까지 숨겨 빈 간격 제거
             unsafe_allow_html=True)
@@ -1203,6 +1235,9 @@ if STEP == ON['tab_rep']:
         who()
         st.markdown('#### ⑤ 분석 내용과 전략을 보고서로 내려받기')
         rep = report_html(E, A, S)
+        if USE_MY:
+            rep = rep.replace('</button>', f'</button><div style="border:2px solid #3568D4;border-radius:10px;padding:8px 12px;margin:8px 0">'
+                              f'<b>사용자가 학습한 모델로 판정한 보고서</b> — {html.escape(MY0["name"])} · 노랑 {risk_pct(MY0["ty"])} / 빨강 {risk_pct(MY0["tr"])}</div>', 1)
         ph_ = st.empty()
         with ph_.container():   # 전략 문서만 만들고 ⑮ 화면은 지운다 (선금 슬라이더 값은 유지)
             strategy_rep = views.strategy_document(E,A,S,cost,LIGHT[A['decision']][1],review_reasons(A))
@@ -1442,25 +1477,22 @@ if STEP == ON['b7']:
             st.markdown('#### 🛠️ 내가 학습한 모델로도 진단하기 (⑧ 모델 학습에서 학습한 모델)')
             who()
             st.caption('추천 모델과 내 모델의 판정을 나란히 봐요. 거래처는 ② 데이터 불러오기에서 넣은 목록(왼쪽 사이드바에서 선택)이에요.')
-            a_my = dict(A)
-            s_my = MY['score'](E['row'])
-            d_my = F.decide(np.array([s_my]), MY['ty'], MY['tr'])[0]
-            zone = F.decide(MY['va_s'], MY['ty'], MY['tr']) == d_my
-            p_my = float(MY['va_y'][zone].mean()) if zone.sum() >= 20 else float(MY['va_y'][np.argsort(np.abs(MY['va_s'] - s_my))[:400]].mean())
-            a_my.update(score=s_my, decision=d_my, ty=MY['ty'], tr=MY['tr'], rank=(MY['va_s'] >= s_my).mean() * 100, p_real=p_my,
-                        ev={k: (1 - p_my) * PT[(k, 0)] + p_my * PT[(k, 1)] for k in ['green', 'yellow', 'red']})
+            a_my = my_analysis(A0, MY)
+            s_my, d_my = a_my['score'], a_my['decision']
             S_my = strategy(E, a_my)
             sv = st.session_state['b_result']['settings']
             setting = (f"분할 {'시간순 ~' + str(sv['b_train_end']) + ' / ~' + str(sv['b_valid_end']) if sv['b_split'] == B.SPLIT_TIME else '무작위 ' + sv['b_ratio']}"
                        f" · 변수 {len(sv['b_feats'])}개 · 모델 {MY['name']} · 노랑 {risk_pct(MY['ty'])} / 빨강 {risk_pct(MY['tr'])}")
             c1, c2 = st.columns(2)
-            for col_, lab_, sc_, dd_ in [(c1, '⭐ 추천 모델 (우리 설정)', A['score'], A['decision']), (c2, '🛠️ 내 모델 (사용자 설정)', s_my, d_my)]:
+            for col_, lab_, sc_, dd_ in [(c1, '⭐ 추천 모델 (우리 설정)' + (' · 지금 판정' if not USE_MY else ''), A0['score'], A0['decision']), (c2, '🛠️ 내 모델 (사용자 설정)' + (' · 지금 판정' if USE_MY else ''), s_my, d_my)]:
                 bg, fg = {'green': ('#DCFCE7', '#14532D'), 'yellow': ('#FEF9C3', '#713F12'), 'red': ('#FEE2E2', '#7F1D1D')}[dd_]
                 col_.markdown(f'<div class="verdict" style="background:{bg};color:{fg};border:2px solid {COLOR[dd_]}"><div>{lab_}</div>'
                               f'{mascot.img(dd_, 110)}<div style="font-size:2rem">{LIGHT[dd_][0]}</div><div class="big">{LIGHT[dd_][1]}</div>'
                               f'<div>위험점수 <b>{risk_pct(sc_)}</b></div></div>', unsafe_allow_html=True)
             st.caption('내 모델 설정: ' + setting)
-            with st.expander('🧭 내 모델 기준 거래 전략', expanded=True):
+            if not USE_MY:
+                st.info('위의 "🧭 ⑬–⑯에 쓸 모델"에서 내 모델을 고르면 ⑬ 재무 분석부터 ⑯ 보고서까지 모두 내 모델 기준으로 바뀌어요.')
+            with st.expander('🧭 내 모델 기준 거래 전략 미리 보기'):
                 st.markdown(f"**{S_my['headline']}**")
                 st.dataframe(pd.DataFrame(S_my['terms'], columns=['항목', '권고', '이유']), hide_index=True)
                 for q_, t_, w_ in S_my['weak']:
@@ -1566,12 +1598,24 @@ _cards = {
     6: f'모델에 들어가는 지표 15개 중 **위험 구간 {A["n_bad"]}개**. 아래 표에서 값과 위치를 확인하세요.',
     7: f'계산 불가 {len(_nan)}개' + (f' ({", ".join(_nan)}) → 훈련용 중앙값으로 대체' if _nan else '') +
        f' · 1%·99% 경계로 조정된 지표 {len(_clip)}개' + (f' ({", ".join(_clip)})' if _clip else ''),
-    8: f'우리 최종 모델(랜덤포레스트) 위험점수 **{risk_pct(A["score"])}**' + (f' · 내 모델({_MY["name"]}) **{risk_pct(_MY["score"](E["row"]))}**' if _MY else ' · ⑧에서 학습하면 내 모델 점수도 나와요'),
+    8: f'우리 최종 모델(랜덤포레스트) 위험점수 **{risk_pct(A["score"])}**' + (f' · 내 모델({_MY["name"]}) **{risk_pct(_MY["score"](E))}**' if _MY else ' · ⑧에서 학습하면 내 모델 점수도 나와요'),
     9: f'위험점수 {risk_pct(A["score"])} → 판별용 기업 중 위험도 상위 **{F.fmt(A["rank"])}%**',
     10: f'노랑 기준 {risk_pct(A["ty"])} · 빨강 기준 {risk_pct(A["tr"])} vs 내 거래처 **{risk_pct(A["score"])}** → {_verdict}',
     11: f'이 성과로 검증된 모델이 내 거래처를 {_verdict}으로 판정했어요.',
     12: '위험을 올린 지표: ' + (', '.join(f'**{k}**' for k in A['top'].index) or '없음'),
 }
+if STEP in (13, 14, 15, 16):
+    with MYCARD[STEP]:
+        with st.container(border=True, key='judge_box'):
+            st.radio('🧭 ⑬–⑯ 재무 분석·신호등·전략·보고서에 쓸 모델', JUDGE, key='judge', horizontal=True,
+                     help='고른 모델의 위험점수와, 그 모델의 판별용에서 찾은 노랑·빨강 기준으로 판정해요. 질문 5가지 재무지표 분석은 모델과 상관없이 같아요.')
+            if MY0 and not USE_MY:
+                st.caption(f'내 모델 = {MY0["name"]} (⑨ 성과 비교에서 바꿀 수 있어요)')
+            if not MY0:
+                st.caption('⑧ 모델 학습에서 직접 모델을 학습하면 여기서 내 모델을 고를 수 있어요.')
+            elif USE_MY:
+                st.caption(f'내 모델 = **{MY0["name"]}** (⑨ 성과 비교에서 바꿀 수 있어요) · 노랑 {risk_pct(MY0["ty"])} / 빨강 {risk_pct(MY0["tr"])} · '
+                           '"위험을 올린 지표"는 우리 추천 모델(랜덤포레스트) 기준 설명을 참고로 보여 줘요.')
 for i_, text_ in _cards.items():
     if i_ != STEP:
         continue
