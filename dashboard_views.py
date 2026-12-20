@@ -3,6 +3,7 @@ import html
 import json
 import os
 import urllib.request
+import urllib.error
 from pathlib import Path
 
 import numpy as np
@@ -124,9 +125,10 @@ def generate(context, token):
               '계약 전 질문, 납품 중 점검, 연체 시 대응 각 두 가지를 담당자와 함께 600자 이내 평문으로 제시하세요. '
               '없는 수치, 신용등급, 법률 주장, 회수 보장은 만들지 마세요. '+context)
     req=urllib.request.Request('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent',
-        data=json.dumps({'contents':[{'parts':[{'text':prompt}]}]}).encode(),
+        # 짧은 검토안이므로 추론 수준을 낮춰 대기 시간을 줄인다.
+        data=json.dumps({'generationConfig':{'thinkingConfig':{'thinkingLevel':'LOW'}},'contents':[{'parts':[{'text':prompt}]}]}).encode(),
         headers={'Content-Type':'application/json','x-goog-api-key':token})
-    with urllib.request.urlopen(req,timeout=30) as response:
+    with urllib.request.urlopen(req,timeout=65) as response:
         candidate=json.load(response)['candidates'][0]
         if candidate.get('finishReason')!='STOP':
             raise ValueError('incomplete')
@@ -175,12 +177,24 @@ def strategy_document(entry, analysis, strategy, cost, verdict, reasons):
         if st.button('요약 전송 및 추가 전략 생성',disabled=not token):
             try:
                 with st.spinner('추가 전략 작성 중'):
-                    answer=generate(context,token)
+                    answer=generate(context,token.strip())
                     if not answer:
                         raise ValueError()
                     st.session_state['suggestion']=(identity,answer)
+            except urllib.error.HTTPError as exc:
+                # 원문, 요청 헤더 및 키는 출력하지 않고 서비스 상태 번호만 구분한다.
+                reason = {400:'요청 형식 또는 키가 유효하지 않습니다.',
+                          401:'인증 정보를 확인하세요.',403:'키의 접근 권한 또는 사용 제한을 확인하세요.',
+                          404:'현재 모델을 이 키로 사용할 수 없습니다.',
+                          429:'호출 한도나 사용 가능 할당량을 확인하세요.',
+                          503:'서비스가 일시적으로 혼잡합니다.'}
+                st.warning(f'Gemini 요청 실패 (HTTP {exc.code}) · '+reason.get(exc.code,'잠시 후 다시 시도하세요.'))
+            except (TimeoutError, urllib.error.URLError):
+                st.warning('Gemini 연결 지연 또는 시간 초과입니다. 잠시 후 다시 시도하세요.')
+            except (KeyError, IndexError, ValueError):
+                st.warning('Gemini가 완성된 검토안을 반환하지 않았습니다. 기본 보고서는 이용 가능합니다.')
             except Exception:
-                st.warning('추가 전략을 생성할 수 없습니다. 키 권한과 할당량을 확인하세요. 기본 보고서는 이용 가능합니다.')
+                st.warning('추가 전략 처리 중 오류가 발생했습니다. 기본 보고서는 이용 가능합니다.')
     saved=st.session_state.get('suggestion')
     ai=saved[1] if saved and saved[0]==identity else ''
     if ai:
