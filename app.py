@@ -588,6 +588,7 @@ def review_reasons(a):
 def pdf_report(report):
     """같은 진단 내용을 한글 글꼴을 지원하는 A4 문서로 출력한다."""
     import io
+    import re
     import pymupdf
 
     body = report.split('</button>', 1)[1].split('</body>', 1)[0]
@@ -603,20 +604,67 @@ def pdf_report(report):
     th {background-color: #193968; color: white;}
     .verdict {background-color: #edf4fc; padding: 9pt;}
     """
+
+    def pieces(section):
+        # 문단·표 단위로 나눈다. 제목은 바로 뒤 내용과 한 묶음으로 두고, 긴 표는 20행씩 나눠 머리줄을 다시 붙인다.
+        blocks = []
+        for part in re.split(r'(?=<(?:h1|h2|p|div|table|ul)[ >])', section):
+            if not part.strip():
+                continue
+            parts = [part]
+            rows = re.findall(r'<tr>.*?</tr>', part, flags=re.S)
+            if part.startswith('<table') and len(rows) > 21:
+                tail = part.split('</table>', 1)[1]
+                parts = ['<table>' + rows[0] + ''.join(rows[i:i + 20]) + '</table>' for i in range(1, len(rows), 20)]
+                parts[-1] += tail
+            for piece in parts:
+                if blocks and blocks[-1][1]:
+                    blocks[-1] = [blocks[-1][0] + piece, piece.startswith('<h')]
+                else:
+                    blocks.append([piece, piece.startswith('<h')])
+        return [block for block, _ in blocks]
+
     stream = io.BytesIO()
     writer = pymupdf.DocumentWriter(stream)
     page = pymupdf.paper_rect('a4')
     area = page + (34, 35, -34, -35)
     # 재무지표 상세와 거래 전략은 각각 새 페이지에서 시작한다.
     for section in body.replace('<h2>4.', '<!--page--><h2>4.').replace('<h2>5.', '<!--page--><h2>5.').replace('<h2>7.', '<!--page--><h2>7.').split('<!--page-->'):
-        story = pymupdf.Story(html=section, user_css=css)
-        more = True
-        while more:
-            device = writer.begin_page(page)
-            more, _ = story.place(area)
+        blocks = pieces(section)
+        if not blocks:
+            continue
+        # 배경색이 있는 표가 쪽을 넘어가면 PyMuPDF가 앞쪽의 남색 머리줄을 다음 쪽에 다시 그려 빈 쪽이 생겼다.
+        # 그래서 묶음마다 따로 배치하고, 남은 자리에 다 안 들어가는 묶음은 다음 쪽에서 시작한다.
+        device = writer.begin_page(page)
+        top = area.y0
+        for block in blocks:
+            story = pymupdf.Story(html=block, user_css=css)
+            if top > area.y1 - 40:
+                writer.end_page()
+                device = writer.begin_page(page)
+                top = area.y0
+            more, filled = story.place(pymupdf.Rect(area.x0, top, area.x1, area.y1))
+            if more and top > area.y0:
+                writer.end_page()
+                device = writer.begin_page(page)
+                top = area.y0
+                story = pymupdf.Story(html=block, user_css=css)
+                more, filled = story.place(area)
             story.draw(device)
-            writer.end_page()
+            while more:
+                writer.end_page()
+                device = writer.begin_page(page)
+                more, filled = story.place(area)
+                story.draw(device)
+            top = filled[3] + 4
+        writer.end_page()
     writer.close()
+    # 글자가 하나도 없는 쪽은 뺀다.
+    with pymupdf.open(stream=stream.getvalue(), filetype='pdf') as document:
+        blank = [i for i, p in enumerate(document) if not p.get_text().strip()]
+        if blank and len(blank) < len(document):
+            document.delete_pages(blank)
+            return document.tobytes(garbage=4, deflate=True)
     return stream.getvalue()
 
 
