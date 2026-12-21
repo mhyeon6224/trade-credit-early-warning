@@ -244,7 +244,9 @@ def strategy_document(entry, analysis, strategy, cost, verdict, reasons):
     weak=[q for q,_,_ in strategy['weak']]
     context=f'판정 {verdict}, 취약 영역 {", ".join(weak) or "확인된 영역 없음"}, 가정 선금 {advance}%.'
     # 기업명, 원본 파일, 거래 금액 및 위험점수는 외부로 보내지 않는다.
-    identity=(entry['name'],analysis['score'],tuple(cost.items()),context)
+    model_info = analysis.get('model') or ('추천 모델 · 입력 14개' if entry['unlisted'] else '추천 모델 · 입력 15개')
+    validation = analysis.get('validation', '판별용 2010–2013')
+    identity=(model_info,validation,analysis['ty'],analysis['tr'],entry['name'],analysis['score'],tuple(cost.items()),context)
     with st.container(border=True, key='gemini_card'):
         st.markdown('### ✨ AI(Gemini)에게 추가 전략 받기 <span style="font-size:.8rem;background:#FCE7F3;color:#9D174D;padding:3px 10px;border-radius:999px">선택 기능 · 요약 정보만 전송</span>',
                     unsafe_allow_html=True)
@@ -320,6 +322,7 @@ def strategy_document(entry, analysis, strategy, cost, verdict, reasons):
     h2{{color:#214880;font-size:18px}}table{{border-collapse:collapse;width:100%}}th,td{{padding:8px;border:1px solid #ced9e8;text-align:left}}
     th{{background:#193968;color:white}}.verdict{{padding:12px;background:#edf4fc}}@media print{{button{{display:none}}}}</style>
     <body><button onclick="window.print()">인쇄</button><h1>거래 전략 보고서</h1>
+    <p>{esc(model_info)} · {esc(validation)}</p>
     <p>{esc(entry['name'])} · 모델 위험점수 {analysis['score']:.2%} · 노랑 {analysis['ty']:.2%} / 빨강 {analysis['tr']:.2%}</p>
     <div class="verdict"><b>{esc(verdict)}</b>　{lead}</div>
     <h2>거래 1건의 손익 가정</h2>{conditions}

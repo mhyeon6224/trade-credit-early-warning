@@ -2,6 +2,7 @@
 
 추천 설정은 02_모델링 파일에서 판별용으로 고른 값과 같다. 추천 설정 그대로 학습하면 우리 최종 모델과 같은 결과가 나온다.
 """
+import hashlib
 import io
 import time
 
@@ -115,6 +116,11 @@ def to_ratios(raw):
     return pd.concat([raw[['company_name', 'year', 'status_label', 'target']], F.make_ratios(raw)], axis=1)
 
 
+def upload_token(data):
+    # 파일명과 용량이 같아도 내용이 다르면 분할·전처리 캐시를 따로 사용한다.
+    return 'csv:' + hashlib.sha256(data).hexdigest()
+
+
 def source(default_raw, default_base):
     """선택한 데이터 -> (원자료, 비율 데이터, 이름표)."""
     if st.session_state.get('b_source', '기본') == '기본':
@@ -127,7 +133,7 @@ def source(default_raw, default_base):
     data, name = st.session_state['up_file']
     try:
         raw, _, _ = from_upload(data, name)
-        return raw, to_ratios(raw), name + str(len(data))
+        return raw, to_ratios(raw), upload_token(data)
     except Exception:
         return default_raw, default_base, 'kaggle'
 
@@ -270,7 +276,14 @@ def active(cost):
     def cut(cost_items):   # 다른 비용 가정에서의 노랑·빨강 기준 (재학습 없이)
         return thresholds(R['stamp'], name, tuple(cost_items), va_s, va_y)
     stale = R['settings'] != settings() or R.get('token') != st.session_state.get('b_token_now', R.get('token'))
-    return dict(name=name, score=score, ty=ty, tr=tr, va_s=va_s, va_y=va_y, feats=feats, cut=cut, stale=stale,
+    # 화면에서 바꾼 미학습 설정과 구분하기 위해 마지막 학습 때 저장한 값을 읽는다.
+    s = R['settings']
+    period = (f"{s['b_train_end'] + 1}–{s['b_valid_end']}" if s['b_split'] == SPLIT_TIME
+              else f"층화 무작위 {s['b_ratio']} · 시드 {s['b_seed']}")
+    source_label = '기본 데이터' if R['token'] == 'kaggle' else '업로드 데이터'
+    validation = f"{source_label} · 판별용 {period} · {len(va_y):,}건"
+    return dict(validation=validation, fill='평균' if s['b_miss'] == MISS[1] else '중앙값',
+                name=name, score=score, ty=ty, tr=tr, va_s=va_s, va_y=va_y, feats=feats, cut=cut, stale=stale,
                 te_s=R['scores'][name]['최종 검증용'], te_y=np.asarray(R['y']['최종 검증용']))
 
 
