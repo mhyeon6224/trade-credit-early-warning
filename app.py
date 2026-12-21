@@ -385,7 +385,8 @@ if 'companies' not in st.session_state:       # 처음 들어오면 예시 기�
 
 
 def on_example():
-    add_entries([entry_from_example(st.session_state['ex_pick'])])
+    if st.session_state.get('ex_pick'):   # 선택을 지우면 None이 들어와 오류가 나므로 건너뛴다
+        add_entries([entry_from_example(st.session_state['ex_pick'])])
 
 
 def on_form():
@@ -794,7 +795,7 @@ elif STEP == 13:
         with st.expander('➕ 거래처 추가·변경 (모델을 다 본 뒤 여기서 넣어도 돼요)'):
             st.caption('지금 보는 거래처는 왼쪽 사이드바 "지금 분석 중인 거래처"에서 바꿀 수 있어요. 직접 입력·CSV·엑셀 업로드는 ② 데이터 불러오기에서 해요.')
             st.selectbox('예시 기업 바로 추가', EX['이름'], key='ex_pick2', index=None, placeholder='예시 기업을 고르면 바로 분석 대상에 들어가요',
-                         on_change=lambda: add_entries([entry_from_example(st.session_state['ex_pick2'])]))
+                         on_change=lambda: st.session_state.get('ex_pick2') and add_entries([entry_from_example(st.session_state['ex_pick2'])]))
             st.button('📥 재무제표 직접 입력·파일 업로드하러 가기 (② 데이터 불러오기)', key='goto_input', on_click=goto, args=(2,))
         tab_an, tab_pair = st.tabs(['재무 분석', '기업 비교 (우리 기업 vs 거래처)'])
 elif STEP == 14:
