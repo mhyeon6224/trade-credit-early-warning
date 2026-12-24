@@ -57,7 +57,6 @@ button[data-baseweb="tab"][aria-selected="true"] p {{color: {NAVY}; font-weight:
 [data-testid="stSidebar"] hr {{margin: .8rem 0; border-color: #D5E0F3;}}
 .hero {{position: relative; overflow: hidden; background: linear-gradient(135deg, {NAVY} 0%, {BLUE} 100%); color: #fff; padding: 28px 32px; border-radius: 22px; margin-bottom: 14px; box-shadow: 0 10px 26px rgba(27,42,89,.18);}}
 .flow {{background: #fff; border: 1px solid #DCE5F5; border-radius: 999px; padding: 8px 18px; margin: 4px 0 10px; font-weight: 600; color: {NAVY}; font-size: .92rem; box-shadow: 0 2px 8px rgba(27,42,89,.06);}}
-.st-key-gemini_card {{background: linear-gradient(135deg, #FFF1F7 0%, #FFFFFF 70%); border: 2px solid #F48FB1 !important; box-shadow: 0 6px 18px rgba(236,72,153,.15);}}
 [class*="st-key-mycard"] {{background: #FFF7FB; border-color: #F9C6DD !important;}}
 .hero .pig {{position: absolute; right: 18px; bottom: 6px; opacity: .97;}}
 @media (max-width: 900px) {{.hero .pig {{display: none;}}}}
@@ -1378,13 +1377,17 @@ if STEP == ON['tab_rep']:
                               f'<b>사용자가 학습한 모델로 판정한 보고서</b> — {html.escape(MY0["name"])} · 노랑 {risk_pct(MY0["ty"])} / 빨강 {risk_pct(MY0["tr"])}</div>', 1)
         ph_ = st.empty()
         with ph_.container():   # 전략 문서만 만들고 ⑮ 화면은 지운다 (선금 슬라이더 값은 유지)
-            strategy_rep = views.strategy_document(E,A,S,cost,LIGHT[A['decision']][1],review_reasons(A))
+            strategy_rep = views.strategy_document(E,A,S,cost,LIGHT[A['decision']][1],review_reasons(A),wait=True)
         ph_.empty()
-        diagnosis_pdf, strategy_pdf = pdf_report(rep), pdf_report(strategy_rep)
-        st.download_button('진단과 거래 전략 함께 받기 (통합 PDF)', combine_reports(diagnosis_pdf,strategy_pdf),
+        strategy_pdf = pdf_report(strategy_rep)
+        # 통합 PDF에는 AI 추가 전략이 전략 보고서 쪽에 한 번만 들어가도록, 진단 보고서에 붙이기 전에 합친다.
+        st.download_button('진단과 거래 전략 함께 받기 (통합 PDF)', combine_reports(pdf_report(rep),strategy_pdf),
                            f'거래처_통합보고서_{E["name"]}.pdf', 'application/pdf', type='primary', on_click='ignore')
-        st.caption('Gemini 추가 전략 포함' if 'Gemini 추가 전략 · 검토용 초안' in strategy_rep else
-                   '기본 전략 포함 · AI 제안이 필요하면 ⑮ 거래 전략에서 현재 조건으로 생성하세요.')
+        # 따로 받는 진단 보고서에도 같은 AI 추가 전략 표를 5번 거래 전략 뒤에 넣는다.
+        ai_part = strategy_rep.partition('<h2>Gemini')[2].partition('</table>')[0]
+        if ai_part:
+            rep = rep.replace('<h2>6.', '<h2>Gemini' + ai_part + '</table><h2>6.', 1)
+        diagnosis_pdf = pdf_report(rep)
         c1, c2 = st.columns(2)
         c1.download_button('📄 진단 보고서 내려받기 (HTML)', rep.encode('utf-8'), f'거래처진단_{E["name"]}.html', 'text/html', type='primary')
         c2.download_button('진단 보고서 내려받기 (PDF)', diagnosis_pdf,

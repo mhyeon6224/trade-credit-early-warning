@@ -4,6 +4,7 @@ import json
 import os
 import urllib.request
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -36,7 +37,6 @@ def appearance():
         .stApp button[role="tab"][aria-selected="true"] {background:#2d4470!important;box-shadow:none}
         .stApp :is([data-testid="stMetric"],.flow,[data-testid="stExpander"] details) {background:#1d2b44;border-color:#415575}
         .stApp .flow {color:#e7eefb}
-        .stApp .st-key-gemini_card {background:#2a2140 !important;border-color:#9D174D !important}
         .stApp [class*="st-key-mycard"] {background:#2a2140 !important}
         [data-testid="stSidebar"] {border-right-color:#2c3d5c}
         .stApp :is([data-baseweb="select"]>div,[data-baseweb="input"],[data-baseweb="base-input"],input,textarea,
@@ -217,7 +217,10 @@ def generate(context, token):
         return '\n'.join(p.get('text','') for p in candidate['content']['parts'] if not p.get('thought')).strip()[:1800]
 
 
-def strategy_document(entry, analysis, strategy, cost, verdict, reasons):
+POOL = ThreadPoolExecutor(2)   # Gemini 호출을 화면 뒤에서 돌린다
+
+
+def strategy_document(entry, analysis, strategy, cost, verdict, reasons, wait=False):
     st.markdown('#### 거래 조건 시뮬레이션')
     # 선금은 미회수 원금만 줄인다고 가정한다. 사이드바의 담보 효과와 중복 계산하지 않는다.
     st.session_state.setdefault('advance_'+analysis['decision'],dict(green=10,yellow=40,red=100)[analysis['decision']])
@@ -246,47 +249,27 @@ def strategy_document(entry, analysis, strategy, cost, verdict, reasons):
     # 기업명, 원본 파일, 거래 금액 및 위험점수는 외부로 보내지 않는다.
     model_info = analysis.get('model') or ('추천 모델 · 입력 14개' if entry['unlisted'] else '추천 모델 · 입력 15개')
     validation = analysis.get('validation', '판별용 2010–2013')
-    identity=(model_info,validation,analysis['ty'],analysis['tr'],entry['name'],analysis['score'],tuple(cost.items()),context)
-    with st.container(border=True, key='gemini_card'):
-        st.markdown('### ✨ AI(Gemini)에게 추가 전략 받기 <span style="font-size:.8rem;background:#FCE7F3;color:#9D174D;padding:3px 10px;border-radius:999px">선택 기능 · 요약 정보만 전송</span>',
-                    unsafe_allow_html=True)
-        st.caption('판정·약한 영역·선금 가정만 Google Gemini에 보내고, 기업명·금액·위험점수는 보내지 않아요. API 이용료가 발생할 수 있어요.')
-        with st.expander('보낼 요약 보기'):
-            st.text(context)
-        token=os.getenv('GEMINI_API_KEY')
-        if not token:
+    # Gemini는 화면에 드러내지 않고 뒤에서 돌린다. ⑮에서 미리 요청해 두고, ⑯ 보고서(wait=True)에서 결과를 받아 문서에만 넣는다.
+    token=os.getenv('GEMINI_API_KEY')
+    if not token:
+        try:
+            token=st.secrets.get('GEMINI_API_KEY')
+        except (FileNotFoundError,KeyError):
+            token=None
+    ai=''
+    if token:
+        # 응답은 요약(context)에만 좌우되므로 같은 요약이면 다시 호출하지 않는다.
+        jobs=st.session_state.setdefault('ai_jobs',{})
+        job=jobs.get(context)
+        # 실패한 요청은 ⑮에 다시 들어올 때만 재시도한다. ⑯에서는 실패 후 매번 기다리지 않는다.
+        if job is None or (not wait and job.done() and job.exception()):
+            job=jobs[context]=POOL.submit(generate,context,token.strip())
+        if wait:
             try:
-                token=st.secrets.get('GEMINI_API_KEY')
-            except (FileNotFoundError,KeyError):
-                token=None
-        if not token:
-            st.info('배포 설정의 Secrets에 GEMINI_API_KEY를 등록하면 생성할 수 있습니다. 기본 전략 보고서는 키 없이 이용할 수 있습니다.')
-        if st.button('✨ Gemini로 추가 전략 생성하기',disabled=not token,type='primary',use_container_width=True):
-            try:
-                with st.spinner('추가 전략 작성 중'):
-                    answer=generate(context,token.strip())
-                    if not answer:
-                        raise ValueError()
-                    st.session_state['suggestion']=(identity,answer)
-            except urllib.error.HTTPError as exc:
-                # 원문, 요청 헤더 및 키는 출력하지 않고 서비스 상태 번호만 구분한다.
-                reason = {400:'요청 형식 또는 키가 유효하지 않습니다.',
-                          401:'인증 정보를 확인하세요.',403:'키의 접근 권한 또는 사용 제한을 확인하세요.',
-                          404:'현재 모델을 이 키로 사용할 수 없습니다.',
-                          429:'호출 한도나 사용 가능 할당량을 확인하세요.',
-                          503:'서비스가 일시적으로 혼잡합니다.'}
-                st.warning(f'Gemini 요청 실패 (HTTP {exc.code}) · '+reason.get(exc.code,'잠시 후 다시 시도하세요.'))
-            except (TimeoutError, urllib.error.URLError):
-                st.warning('Gemini 연결 지연 또는 시간 초과입니다. 잠시 후 다시 시도하세요.')
-            except (KeyError, IndexError, ValueError):
-                st.warning('Gemini가 완성된 검토안을 반환하지 않았습니다. 기본 보고서는 이용 가능합니다.')
+                with st.spinner('보고서 작성 중'):
+                    ai=job.result(timeout=70)
             except Exception:
-                st.warning('추가 전략 처리 중 오류가 발생했습니다. 기본 보고서는 이용 가능합니다.')
-    saved=st.session_state.get('suggestion')
-    ai=saved[1] if saved and saved[0]==identity else ''
-    if ai:
-        st.caption('Gemini 초안 · 실제 계약 전 내용 검토 필요')
-        st.text(ai.replace('|',' · '))
+                ai=''   # 키·한도·시간 초과 등 어떤 실패든 기본 전략 보고서로 내보낸다
     # 사용자 입력과 AI 응답을 HTML로 실행하지 않고 텍스트로만 출력한다.
     esc=html.escape
     # 표의 행을 한 번만 구성해 HTML 미리보기와 PDF에서 같은 판단 근거를 제공한다.
