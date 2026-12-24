@@ -46,6 +46,22 @@ button[data-baseweb="tab"] {{border-radius: 999px; padding: 6px 16px; transition
 button[data-baseweb="tab"]:hover {{background: rgba(255,255,255,.7);}}
 button[data-baseweb="tab"][aria-selected="true"] {{background: #fff; box-shadow: 0 2px 8px rgba(27,42,89,.12);}}
 button[data-baseweb="tab"][aria-selected="true"] p {{color: {NAVY}; font-weight: 800;}}
+/* 단계 이동: 묶음 탭(shadcn/ui Tabs 모양, 위 탭과 같은 색) + 같은 너비 격자로 줄 맞춘 단계 버튼 */
+.st-key-grp [data-baseweb="button-group"] {{background: #EAF1FD; padding: 5px; border-radius: 999px; gap: 4px; flex-wrap: nowrap;}}
+.st-key-grp [data-baseweb="button-group"] button {{flex: 1 1 auto; min-width: 0; border: 0; border-radius: 999px; background: transparent; padding: 7px 10px; transition: background .15s;}}
+.st-key-grp [data-baseweb="button-group"] button:hover {{background: rgba(255,255,255,.7);}}
+.st-key-grp button[kind="segmented_controlActive"] {{background: #fff !important; box-shadow: 0 2px 8px rgba(27,42,89,.12);}}
+.st-key-grp button p {{font-weight: 600; color: #4B5563; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}}
+.st-key-grp button[kind="segmented_controlActive"] p {{color: {NAVY}; font-weight: 800;}}
+.st-key-nav [data-baseweb="button-group"] {{display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;}}
+@media (min-width: 1400px) {{.st-key-nav [data-baseweb="button-group"]:has(> :nth-child(5)) {{grid-template-columns: repeat(6, 1fr);}}}}
+@media (max-width: 640px) {{.st-key-nav [data-baseweb="button-group"] {{grid-template-columns: repeat(2, 1fr);}}}}
+.st-key-nav [data-baseweb="button-group"] button {{width: 100%; padding: 7px 6px;}}
+.st-key-nav button p {{font-size: .85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}}
+.st-key-nav button[kind="pillsActive"] p {{font-weight: 800;}}
+[class*="st-key-quick_go_"] button {{padding: .45rem .3rem;}}
+[class*="st-key-quick_go_"] button p {{white-space: nowrap;}}
+@media (max-width: 640px) {{.st-key-grp button [data-testid="stIconEmoji"] {{display: none;}}}}
 /* 버튼: 둥글게 + 호버 */
 .stButton button, .stDownloadButton button, .stFormSubmitButton button {{border-radius: 999px; padding: .45rem 1.2rem; font-weight: 700; transition: transform .12s, box-shadow .12s;}}
 .stButton button:hover, .stDownloadButton button:hover, .stFormSubmitButton button:hover {{transform: translateY(-1px); box-shadow: 0 6px 16px rgba(53,104,212,.22);}}
@@ -770,10 +786,19 @@ with st.container(border=True):
         current = st.session_state['step']
         col.button(label, key=f'quick_go_{num}', on_click=goto, args=(num,),
                    type='primary' if num == (current or 2) else 'secondary', use_container_width=True)
-st.caption('전체 과정 · ①–⑫ 데이터 탐색 및 모델 학습 → ⑬–⑯ 거래처 진단 → ⑰ 기대효과·한계')
-st.caption('🧭 분석 과정 ①–⑫ (00_목표설정 → 01_데이터탐색 → 02_모델링 파일 순서) · 내 거래처 적용 ⑬–⑯ · 마무리 ⑰ — 단계를 눌러 이동하거나 아래 "다음 단계" 버튼을 누르세요.')
-st.pills('진행 단계', range(len(STEPS)), format_func=lambda i: STEPS[i], key='nav', on_change=on_nav, label_visibility='collapsed')
+# 17단계를 묶음 탭 4개로 나누고, 고른 묶음의 단계만 같은 너비 격자로 보여 준다 (shadcn/ui의 Tabs 구성).
+GROUPS = {'🏠 시작': [0], '📊 분석 ①–⑫': list(range(1, 13)), '🚦 진단 ⑬–⑯': list(range(13, 17)), '🎯 마무리 ⑰': [17]}
 STEP = st.session_state['step']
+# 다음 단계·빠른 진단 버튼으로 옮겨도 탭과 단계 표시가 따라오도록 매번 지금 단계에 맞춘다.
+st.session_state['grp'] = next(g for g, steps in GROUPS.items() if STEP in steps)
+st.session_state['nav'] = STEP
+with st.container(key='stepnav'):
+    st.segmented_control('단계 묶음', list(GROUPS), key='grp', required=True, label_visibility='collapsed', width='stretch',
+                         on_change=lambda: goto(GROUPS[st.session_state['grp']][0]))
+    if len(GROUPS[st.session_state['grp']]) > 1:
+        st.pills('진행 단계', GROUPS[st.session_state['grp']], format_func=lambda i: STEPS[i].replace(' (내 거래처)', ''), key='nav', on_change=on_nav,
+                 required=True, label_visibility='collapsed', width='stretch')
+st.caption('위 탭에서 묶음을 고르고 단계를 눌러 이동하거나, 아래 "다음 단계" 버튼을 누르세요. 분석 과정은 00_목표설정 → 01_데이터탐색 → 02_모델링 파일 순서예요.')
 KEEP = ('b_upload', 'b_html', 'b_pdf')   # 파일 업로드·다운로드 버튼 값은 다시 넣을 수 없다
 for k_ in [k for k in st.session_state if (k.startswith('b_') and k not in KEEP) or k.startswith('advance_') or k in ('judge', 'ex_pick', 'my_firm', 'partner', 'in_name', 'in_unl')]:
     st.session_state[k_] = st.session_state[k_]   # 지금 그리지 않는 단계의 설정도 유지

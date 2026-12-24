@@ -38,6 +38,13 @@ def appearance():
         .stApp :is([data-testid="stMetric"],.flow,[data-testid="stExpander"] details) {background:#1d2b44;border-color:#415575}
         .stApp .flow {color:#e7eefb}
         .stApp [class*="st-key-mycard"] {background:#2a2140 !important}
+        .stApp .st-key-grp [data-baseweb="button-group"] {background:#1d2b44}
+        .stApp .st-key-grp button {background:transparent !important}
+        .stApp .st-key-grp button[kind="segmented_controlActive"] {background:#2d4470 !important;box-shadow:none}
+        .stApp .st-key-grp button p {color:#cfdaeb}
+        .stApp .st-key-grp button[kind="segmented_controlActive"] p {color:#98c5ff}
+        .stApp .st-key-nav button[kind="pillsActive"] {border-color:#E8559A !important}
+        .stApp .st-key-nav button[kind="pillsActive"] p {color:#ff9ccb}
         [data-testid="stSidebar"] {border-right-color:#2c3d5c}
         .stApp :is([data-baseweb="select"]>div,[data-baseweb="input"],[data-baseweb="base-input"],input,textarea,
           [data-testid="stNumberInputContainer"],[data-testid="stText"]) {color:#eef4ff!important;background-color:#243652!important;-webkit-text-fill-color:#eef4ff}
