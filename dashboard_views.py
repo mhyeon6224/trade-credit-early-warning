@@ -232,20 +232,34 @@ def generate(context, token):
 POOL = ThreadPoolExecutor(2)   # Gemini 호출을 화면 뒤에서 돌린다
 
 
-def strategy_document(entry, analysis, strategy, cost, verdict, reasons, wait=False, detail=''):
-    st.markdown('#### 거래 조건 시뮬레이션')
+def card_grid(items):
+    # (작은 라벨, 제목, 설명) 묶음을 화면 폭에 맞춰 줄바꿈되는 카드 격자로 만든다.
+    return ('<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:.25rem 0 1rem">'
+            +''.join(f'<div class="card"><div class="step">{a}</div><h4>{b}</h4><p>{c}</p></div>' for a,b,c in items)+'</div>')
+
+
+def strategy_document(entry, analysis, strategy, cost, verdict, reasons, wait=False, detail='', panes=None):
+    # ⑮ 화면에서는 탭 두 개(시뮬레이션, 실행 계획)에 나눠 그리고, ⑯에서는 문서만 만들므로 임시 영역에 그린다.
+    sim,plan=panes or (st.container(),st.container())
+    key='advance_'+analysis['decision']
     # 선금은 미회수 원금만 줄인다고 가정한다. 사이드바의 담보 효과와 중복 계산하지 않는다.
-    st.session_state.setdefault('advance_'+analysis['decision'],dict(green=10,yellow=40,red=100)[analysis['decision']])
-    advance=st.slider('선금 비율(%) · 협상 시나리오',0,100,step=5,key='advance_'+analysis['decision'])
-    amount=cost['amount']
-    upfront=amount*advance/100
-    exposure=amount-upfront
-    downside=exposure*cost['loss_rate']
-    cols=st.columns(3)
-    for pane,label,value in zip(cols,['선금','남은 외상','부도 시 가정 손실'],[upfront,exposure,downside]):
-        pane.metric(label,f'{value:,.2f}만 원')
-    note='선금 협상 예시입니다. 담보 효과는 중복 적용하지 않으며 신호등 판정은 왼쪽 비용 가정으로 유지합니다.'
-    st.caption(note)
+    st.session_state.setdefault(key,dict(green=10,yellow=40,red=100)[analysis['decision']])
+    with sim:
+        st.markdown('#### 거래 조건 시뮬레이션')
+        st.caption('버튼으로 선금 비율을 고르거나 슬라이더를 움직이면 남은 외상과 부도 시 가정 손실이 바로 바뀌어요.')
+        for pane,value in zip(st.columns(5),[0,10,30,50,100]):
+            pane.button(f'선금 {value}%',key=f'preset_{key}_{value}',on_click=st.session_state.__setitem__,args=(key,value),width='stretch')
+        advance=st.slider('선금 비율(%) · 협상 시나리오',0,100,step=5,key=key)
+        amount=cost['amount']
+        upfront=amount*advance/100
+        exposure=amount-upfront
+        downside=exposure*cost['loss_rate']
+        st.progress(advance/100,text=f'거래 금액 {amount:,.0f}만 원 중 선금 {advance}% · 외상 {100-advance}%')
+        st.markdown(card_grid([('선금',f'{upfront:,.2f}만 원',f'거래 금액의 {advance}%'),
+                               ('남은 외상',f'{exposure:,.2f}만 원','선금을 뺀 잔액'),
+                               ('부도 시 가정 손실',f'{downside:,.2f}만 원',f"남은 외상 × 손실률 {cost['loss_rate']:.0%}")]),unsafe_allow_html=True)
+        note='선금 협상 예시입니다. 담보 효과는 중복 적용하지 않으며 신호등 판정은 왼쪽 비용 가정으로 유지합니다.'
+        st.caption(note)
     steps=[
         ('계약 전 · 영업', {'green':'첫 주문은 소량으로 시작하고 기존 미수금과 새 주문을 합쳐 한도를 검토하세요.',
                          'yellow':'선금 입금과 담보 범위를 확인한 뒤 잔금 조건을 계약에 기록하세요.',
@@ -254,8 +268,10 @@ def strategy_document(entry, analysis, strategy, cost, verdict, reasons, wait=Fa
         ('만기 전 · 회계','입금 예정일과 이의 제기 내역을 확인하세요. 어음은 만기와 실제 결제 여부를 별도로 관리하세요.'),
         ('미입금 시 · 책임자','추가 외상 출하를 멈추고 미수 잔액과 상환 일정을 서면으로 확인하세요.'),
         ('다음 주문 전 · 영업','결제 이력과 최신 재무제표를 다시 확인하고 연체 해소와 내부 승인을 거쳐 한도를 재검토하세요.')]
-    for title,body in steps:
-        st.markdown(f'**{title}** · {body}')
+    with plan:
+        st.markdown('#### 거래 실행 계획')
+        st.caption('시점별로 누가 무엇을 확인할지 순서대로 정리했어요.')
+        st.markdown(card_grid([(f'{n}단계 · {title.split(" · ")[0]}',title.split(' · ')[1],body) for n,(title,body) in enumerate(steps,1)]),unsafe_allow_html=True)
     weak=[q for q,_,_ in strategy['weak']]
     context=f'판정 {verdict}, 권고 {strategy["headline"]}, 취약 영역 {", ".join(weak) or "확인된 영역 없음"}, 가정 선금 {advance}%. {detail}'
     # 기업명, 원본 파일, 거래 금액 및 위험점수는 외부로 보내지 않는다. 질문별 안전도 백분위와 지표 이름만 보낸다.

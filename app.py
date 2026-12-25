@@ -235,7 +235,7 @@ def status(pos):
 
 
 # 정상 기업·부도 직전 기업 중앙값의 질문별 안전도 (화면 레이더와 보고서가 같은 값을 쓴다)
-REF = {lab: pd.Series({k: safe_pos(k, MED.loc[k, lab]) for k in F.FEAT}).groupby(GROUP_OF).mean().reindex(list(F.QUESTION_GROUPS))
+GROUP_REF = {lab: pd.Series({k: safe_pos(k, MED.loc[k, lab]) for k in F.FEAT}).groupby(GROUP_OF).mean().reindex(list(F.QUESTION_GROUPS))
        for lab in ['정상', '부도 직전']}
 
 
@@ -250,7 +250,7 @@ def radar_svg(g):
         (x, y), (lx, ly) = xy(i, 100), xy(i, 120)
         out.append(f'<line x1="{cx}" y1="{cy}" x2="{x:.1f}" y2="{y:.1f}" stroke="#D7DEEC" stroke-width="1"/>'
                    f'<text x="{lx:.1f}" y="{ly + 4:.1f}" font-size="11" text-anchor="middle" fill="#1F2937">{q[:1]} {SHORT[q]}</text>')
-    series = [('정상 기업 중앙값', REF['정상'], GREEN), ('부도 직전 중앙값', REF['부도 직전'], RED), ('이 거래처', pd.Series(g), NAVY)]
+    series = [('정상 기업 중앙값', GROUP_REF['정상'], GREEN), ('부도 직전 중앙값', GROUP_REF['부도 직전'], RED), ('이 거래처', pd.Series(g), NAVY)]
     for n, (lab, vals, clr) in enumerate(series):
         mine = lab == '이 거래처'
         out.append(f'<polygon points="{ring(vals.fillna(50))}" fill="{clr}" fill-opacity="{.22 if mine else 0}" stroke="{clr}" stroke-width="{3 if mine else 1.5}"/>'
@@ -263,7 +263,7 @@ def radar_svg(g):
 def ai_detail(a):
     """Gemini에 보내는 분석 요약. 기업명·금액·위험점수 없이 질문별 안전도 백분위와 지표 이름만 담는다."""
     f = lambda v: '-' if pd.isna(v) else f'{v:.0f}'
-    groups = '; '.join(f'{q} {f(v)}({status(v)}, 정상 기업 중앙값 {f(REF["정상"][q])}, 부도 직전 중앙값 {f(REF["부도 직전"][q])})' for q, v in a['groups'].items())
+    groups = '; '.join(f'{q} {f(v)}({status(v)}, 정상 기업 중앙값 {f(GROUP_REF["정상"][q])}, 부도 직전 중앙값 {f(GROUP_REF["부도 직전"][q])})' for q, v in a['groups'].items())
     low = a['ind'][a['ind']['상태'].isin(['위험 구간', '주의'])]
     return (f'질문별 안전도(0 가장 위험, 100 가장 안전, 20 미만 위험 구간, 40 미만 주의): {groups}. '
             f'위험을 가장 많이 올린 지표: {", ".join(a["top"].index) or "없음"}. '
@@ -738,7 +738,7 @@ def report_html(e, a, s):
     icon, title, msg = LIGHT[a['decision']]
     col = COLOR[a['decision']]
     fmtv = lambda v: '-' if pd.isna(v) else F.fmt(v)
-    grows = ''.join(f'<tr><td>{esc(q)}</td><td><b>{fmtv(v)}</b></td><td>{fmtv(REF["정상"][q])}</td><td>{fmtv(REF["부도 직전"][q])}</td><td>{status(v)}</td></tr>'
+    grows = ''.join(f'<tr><td>{esc(q)}</td><td><b>{fmtv(v)}</b></td><td>{fmtv(GROUP_REF["정상"][q])}</td><td>{fmtv(GROUP_REF["부도 직전"][q])}</td><td>{status(v)}</td></tr>'
                     for q, v in a['groups'].items())
     irows = ''.join(f'<tr><td>{esc(r["질문"][:1])}</td><td>{esc(r["지표"])}</td><td>{fmtv(r["값"])}</td><td>{fmtv(r["안전도 위치"])}</td>'
                     f'<td>{fmtv(r["정상 중앙값"])}</td><td>{fmtv(r["부도 직전 중앙값"])}</td><td>{esc(r["상태"])}</td></tr>' for _, r in a['ind'].iterrows())
@@ -1287,7 +1287,7 @@ if STEP == ON['tab_an']:
             # 레이더 차트: 이 거래처 vs 정상 기업 중앙값 vs 부도 직전 중앙값
             theta = [SHORT[q] for q in F.QUESTION_GROUPS] + [SHORT[list(F.QUESTION_GROUPS)[0]]]
             fig = go.Figure()
-            for lab, vals, clr in [('정상 기업 중앙값', REF['정상'], GREEN), ('부도 직전 중앙값', REF['부도 직전'], RED),
+            for lab, vals, clr in [('정상 기업 중앙값', GROUP_REF['정상'], GREEN), ('부도 직전 중앙값', GROUP_REF['부도 직전'], RED),
                                    ('이 거래처', g, INK)]:
                 v = list(vals.fillna(50)) + [vals.fillna(50).iloc[0]]
                 fig.add_trace(go.Scatterpolar(r=v, theta=theta, name=lab, line=dict(color=clr, width=3 if lab == '이 거래처' else 1.5),
@@ -1411,38 +1411,44 @@ if STEP == ON['tab_st']:
         who()
         st.markdown(f'#### ⑮ 추천 거래 전략 — {S["headline"]}')
         reasons = review_reasons(A)
-        if reasons:
+        names_ev = {'green': '🟢 일반 외상', 'yellow': '🟡 조건부 (선금·담보)', 'red': '🔴 보류 (현금 거래)'}
+        best_ = max(A['ev'], key=A['ev'].get)
+        facts([('위험점수', risk_pct(A['score']), f'기준값 노랑 {risk_pct(A["ty"])} / 빨강 {risk_pct(A["tr"])}'),
+               ('기대손익이 가장 큰 선택', names_ev[best_], f'거래 1건 {A["ev"][best_]:+,.0f}만 원'),
+               ('먼저 살필 곳', f'지표 {len(reasons)}개 · 질문 묶음 {len(S["weak"])}개', '안전도가 낮은 지표와 약한 질문 묶음')])
+        t_terms, t_check, t_ev, t_sim, t_plan = st.tabs(['📋 권고 조건', '🩺 확인·추가 조치', '💰 기대손익', '🧮 시뮬레이션', '🗓️ 실행 계획'],
+                                                            key='strategy_tab', on_change='rerun')   # 선금 버튼·슬라이더를 움직여도 보던 탭이 유지되게 상태를 기억한다
+        with t_terms:
+            st.caption('항목마다 제안과 근거를 카드로 정리했어요.')
+            st.markdown(views.card_grid(S['terms']), unsafe_allow_html=True)
+        with t_check:
             st.markdown('**거래 조건을 정하기 전에 확인할 지표**')
             st.caption('훈련 표본에서 안전도 20 미만인 지표 중 최대 3개입니다. 값과 중앙값은 재무 분석 탭과 같은 단위입니다.')
-            for reason in reasons:
-                st.write(reason)
-        st.table(pd.DataFrame(S['terms'], columns=['항목', '제안', '근거']).set_index('항목'))
-        st.markdown('**약한 질문 묶음에 맞춘 추가 조치**')
-        if S['weak']:
-            wc = st.columns(len(S['weak']))
-            for col_, (q, t, w) in zip(wc, S['weak']):
-                col_.markdown(card(q[:1] + ' ' + SHORT[q], t, w), unsafe_allow_html=True)
-        else:
-            st.write('질문 5가지 중 특히 약한 곳(안전도 25 미만)은 없어요.')
-        for n in S['notes']:
-            st.warning(n)
-        st.markdown('**선택별 기대손익 비교 (거래 1건, 만 원)**')
-        evdf = pd.DataFrame({'선택': ['🟢 일반 외상', '🟡 조건부 (선금·담보)', '🔴 보류 (현금 거래)'],
-                             '기대손익(만 원)': [A['ev'][k] for k in ['green', 'yellow', 'red']]})
-        views.vega(alt.Chart(evdf).mark_bar(cornerRadiusEnd=4).encode(
-            x=alt.X('기대손익(만 원):Q'), y=alt.Y('선택:N', sort=None, title=None, axis=alt.Axis(labelLimit=260)),
-            color=alt.Color('선택:N', scale=alt.Scale(domain=list(evdf['선택']), range=[GREEN, YELLOW, RED]), legend=None),
-            tooltip=['선택', alt.Tooltip('기대손익(만 원):Q', format='+,.0f')]).properties(height=170), width='stretch')
-        if USE_MY:
-            cases = MY0['te_s'][MY0['te_y'] == 1]
-        else:
-            cases = TE.loc[TE['target']==1, '위험점수_비상장' if E['unlisted'] else '위험점수'].values
-        hits = int((cases >= A['ty']).sum())
-        st.write(f'판정 모델({model_name(E, A)}) · 최종 검증용 부도 {len(cases):,}건 중 {hits:,}건 경보 · 재현율 {hits/max(1, len(cases)):.2%}')
-        st.caption('전략은 판정과 약한 지표에 따른 **규칙 기반 참고 의견**이에요. 위 재현율처럼 부도를 다 잡지 못하는 보조 도구라, '
-                   '최종 결정은 거래 이력·현장 정보·유료 신용조회와 함께 내리세요.')
+            st.markdown('\n'.join('- ' + reason for reason in reasons) if reasons else '안전도 20 미만인 지표는 없어요.')
+            st.markdown('**약한 질문 묶음에 맞춘 추가 조치**')
+            if S['weak']:
+                st.markdown(views.card_grid([(q[:1] + ' ' + SHORT[q], t, w) for q, t, w in S['weak']]), unsafe_allow_html=True)
+            else:
+                st.write('질문 5가지 중 특히 약한 곳(안전도 25 미만)은 없어요.')
+            for n in S['notes']:
+                st.warning(n)
+        with t_ev:
+            st.markdown('**선택별 기대손익 비교 (거래 1건, 만 원)**')
+            evdf = pd.DataFrame({'선택': list(names_ev.values()), '기대손익(만 원)': [A['ev'][k] for k in names_ev]})
+            views.vega(alt.Chart(evdf).mark_bar(cornerRadiusEnd=4).encode(
+                x=alt.X('기대손익(만 원):Q'), y=alt.Y('선택:N', sort=None, title=None, axis=alt.Axis(labelLimit=260)),
+                color=alt.Color('선택:N', scale=alt.Scale(domain=list(evdf['선택']), range=[GREEN, YELLOW, RED]), legend=None),
+                tooltip=['선택', alt.Tooltip('기대손익(만 원):Q', format='+,.0f')]).properties(height=170), width='stretch')
+            if USE_MY:
+                cases = MY0['te_s'][MY0['te_y'] == 1]
+            else:
+                cases = TE.loc[TE['target']==1, '위험점수_비상장' if E['unlisted'] else '위험점수'].values
+            hits = int((cases >= A['ty']).sum())
+            st.write(f'판정 모델({model_name(E, A)}) · 최종 검증용 부도 {len(cases):,}건 중 {hits:,}건 경보 · 재현율 {hits/max(1, len(cases)):.2%}')
+            st.caption('전략은 판정과 약한 지표에 따른 **규칙 기반 참고 의견**이에요. 위 재현율처럼 부도를 다 잡지 못하는 보조 도구라, '
+                       '최종 결정은 거래 이력·현장 정보·유료 신용조회와 함께 내리세요.')
 
-        strategy_rep = views.strategy_document(E,A,S,cost,LIGHT[A['decision']][1],reasons,detail=ai_detail(A))
+        strategy_rep = views.strategy_document(E,A,S,cost,LIGHT[A['decision']][1],reasons,detail=ai_detail(A),panes=(t_sim, t_plan))
 
 if STEP == ON['tab_rep']:
     with tab_rep:
