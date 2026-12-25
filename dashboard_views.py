@@ -52,6 +52,9 @@ def appearance():
         .stApp [data-testid="stSlider"] [role="slider"] {background:#84baff}
         .stApp [data-testid="stSlider"] [data-testid="stThumbValue"] {color:#aaceff}
 
+        .stApp :is(.sheet,.sheet>div,.spec,.spec th,.spec td,.lead,.lead>div) {background:#1d2b44;border-color:#415575;color:#e7eefb}
+        .stApp :is(.sheet .v,.lead .v,.spec td:first-child,.sheet .k,.lead .k) {color:#98c5ff}
+        .stApp :is(.sheet .n,.lead p,.spec th) {color:#cfdaeb}
         .stApp .hero {background:linear-gradient(125deg,#213660,#2755a7)}
         .stApp .verdict .big {color:inherit}
         </style>""")
@@ -238,6 +241,18 @@ def card_grid(items):
             +''.join(f'<div class="card"><div class="step">{a}</div><h4>{b}</h4><p>{c}</p></div>' for a,b,c in items)+'</div>')
 
 
+def sheet(items):
+    # (라벨, 값, 설명) 묶음을 가는 선으로만 나눈 요약 띠로 만든다.
+    return '<div class="sheet">'+''.join(f'<div><div class="k">{a}</div><div class="v">{b}</div><div class="n">{c}</div></div>' for a,b,c in items)+'</div>'
+
+
+def spec(headers, rows):
+    # 첫 칸을 굵게 쓰는 가로줄 표. 화면 전용이라 값은 앱이 만든 문구만 넣는다.
+    head=''.join(f'<th>{h}</th>' for h in headers)
+    body=''.join('<tr>'+''.join(f'<td>{c}</td>' for c in row)+'</tr>' for row in rows)
+    return f'<div class="spec"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
+
+
 def strategy_document(entry, analysis, strategy, cost, verdict, reasons, wait=False, detail='', panes=None):
     # ⑮ 화면에서는 탭 두 개(시뮬레이션, 실행 계획)에 나눠 그리고, ⑯에서는 문서만 만들므로 임시 영역에 그린다.
     sim,plan=panes or (st.container(),st.container())
@@ -246,18 +261,14 @@ def strategy_document(entry, analysis, strategy, cost, verdict, reasons, wait=Fa
     st.session_state.setdefault(key,dict(green=10,yellow=40,red=100)[analysis['decision']])
     with sim:
         st.markdown('#### 거래 조건 시뮬레이션')
-        st.caption('버튼으로 선금 비율을 고르거나 슬라이더를 움직이면 남은 외상과 부도 시 가정 손실이 바로 바뀌어요.')
-        for pane,value in zip(st.columns(5),[0,10,30,50,100]):
-            pane.button(f'선금 {value}%',key=f'preset_{key}_{value}',on_click=st.session_state.__setitem__,args=(key,value),width='stretch')
         advance=st.slider('선금 비율(%) · 협상 시나리오',0,100,step=5,key=key)
         amount=cost['amount']
         upfront=amount*advance/100
         exposure=amount-upfront
         downside=exposure*cost['loss_rate']
-        st.progress(advance/100,text=f'거래 금액 {amount:,.0f}만 원 중 선금 {advance}% · 외상 {100-advance}%')
-        st.markdown(card_grid([('선금',f'{upfront:,.2f}만 원',f'거래 금액의 {advance}%'),
-                               ('남은 외상',f'{exposure:,.2f}만 원','선금을 뺀 잔액'),
-                               ('부도 시 가정 손실',f'{downside:,.2f}만 원',f"남은 외상 × 손실률 {cost['loss_rate']:.0%}")]),unsafe_allow_html=True)
+        cols=st.columns(3)
+        for pane,label,value in zip(cols,['선금','남은 외상','부도 시 가정 손실'],[upfront,exposure,downside]):
+            pane.metric(label,f'{value:,.2f}만 원')
         note='선금 협상 예시입니다. 담보 효과는 중복 적용하지 않으며 신호등 판정은 왼쪽 비용 가정으로 유지합니다.'
         st.caption(note)
     steps=[
@@ -277,7 +288,7 @@ def strategy_document(entry, analysis, strategy, cost, verdict, reasons, wait=Fa
     # 기업명, 원본 파일, 거래 금액 및 위험점수는 외부로 보내지 않는다. 질문별 안전도 백분위와 지표 이름만 보낸다.
     model_info = analysis.get('model') or ('추천 모델 · 입력 14개' if entry['unlisted'] else '추천 모델 · 입력 15개')
     validation = analysis.get('validation', '판별용 2010–2013')
-    # Gemini는 화면에 드러내지 않고 뒤에서 돌린다. ⑮에서 미리 요청해 두고, ⑯ 보고서(wait=True)에서 결과를 받아 문서에만 넣는다.
+    # Gemini는 화면에 드러내지 않는다. ⑮에서는 부르지 않고, ⑯ 보고서(wait=True)에 들어올 때 최종 선금 비율로 한 번만 불러 문서에만 넣는다.
     token=os.getenv('GEMINI_API_KEY')
     if not token:
         try:
@@ -288,16 +299,17 @@ def strategy_document(entry, analysis, strategy, cost, verdict, reasons, wait=Fa
     if token:
         # 응답은 요약(context)에만 좌우되므로 같은 요약이면 다시 호출하지 않는다.
         jobs=st.session_state.setdefault('ai_jobs',{})
-        job=jobs.get(context)
-        # 실패한 요청은 ⑮에 다시 들어올 때만 재시도한다. ⑯에서는 실패 후 매번 기다리지 않는다.
-        if job is None or (not wait and job.done() and job.exception()):
-            job=jobs[context]=POOL.submit(generate,context,token.strip())
         if wait:
+            job=jobs.get(context) or jobs.setdefault(context,POOL.submit(generate,context,token.strip()))
             try:
                 with st.spinner('보고서 작성 중'):
                     ai=job.result(timeout=70)
             except Exception:
                 ai=''   # 키·한도·시간 초과 등 어떤 실패든 기본 전략 보고서로 내보낸다
+        else:
+            # 실패한 요청은 ⑮에 다시 들어왔다가 ⑯으로 갈 때만 재시도한다. ⑯에서는 실패 후 매번 기다리지 않는다.
+            for k in [k for k,j in jobs.items() if j.done() and j.exception()]:
+                del jobs[k]
     # 사용자 입력과 AI 응답을 HTML로 실행하지 않고 텍스트로만 출력한다.
     esc=html.escape
     # 표의 행을 한 번만 구성해 HTML 미리보기와 PDF에서 같은 판단 근거를 제공한다.

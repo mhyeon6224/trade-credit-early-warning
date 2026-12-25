@@ -90,6 +90,24 @@ button[data-baseweb="tab"][aria-selected="true"] p {{color: {NAVY}; font-weight:
 .verdict .big {{font-size: 2.1rem; font-weight: 800; margin: 4px 0;}}
 .who {{background: #EEF2FA; border-radius: 12px; padding: 10px 16px; margin-bottom: 12px; color: {NAVY};}}
 .small {{font-size: .85rem; color: #6B7280;}}
+/* 차분한 요약 띠·표·소개 (⑮ 전략, 시작 화면): 그림자와 호버 없이 가는 선으로만 나눈다 */
+.sheet, .lead {{display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); background: #fff; border: 1px solid #D5DCEA; border-radius: 10px; overflow: hidden; margin: .25rem 0 1rem;}}
+.lead {{grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));}}
+.sheet > div, .lead > div {{padding: 14px 18px; border-left: 1px solid #E4E9F2; border-top: 1px solid #E4E9F2; margin: -1px 0 0 -1px;}}
+.lead > div {{padding: 20px 24px;}}
+.sheet .k, .lead .k {{font-size: .78rem; font-weight: 700; color: {BLUE}; letter-spacing: .02em;}}
+.sheet .v {{font-size: 1.28rem; font-weight: 800; color: {NAVY}; font-variant-numeric: tabular-nums; margin: .2rem 0 .1rem; line-height: 1.3;}}
+.lead .v {{font-size: 1.32rem; font-weight: 800; color: {NAVY}; margin: .35rem 0 .5rem; line-height: 1.35; word-break: keep-all;}}
+.sheet .n {{font-size: .86rem; color: #4B5563;}}
+.lead p {{margin: 0; color: #374151; font-size: .95rem; line-height: 1.6; word-break: keep-all;}}
+.spec {{background: #fff; border: 1px solid #D5DCEA; border-radius: 10px; overflow: hidden; margin: .25rem 0 1rem;}}
+.spec table {{width: 100%; border-collapse: collapse; margin: 0;}}
+.spec th {{text-align: left; font-size: .8rem; font-weight: 700; color: #4B5563; background: #F5F7FB; padding: 9px 16px; border: 0; border-bottom: 1px solid #D5DCEA;}}
+.spec td {{padding: 11px 16px; border: 0; border-top: 1px solid #E4E9F2; font-size: .93rem; color: #374151; vertical-align: top; word-break: keep-all;}}
+.spec tr:first-child td {{border-top: 0;}}
+.spec td:first-child {{font-weight: 700; color: {NAVY}; white-space: nowrap;}}
+.st-key-pro .card {{border-radius: 10px; box-shadow: none; transition: none;}}
+.st-key-pro .card:hover {{transform: none; box-shadow: none;}}
 </style>""", unsafe_allow_html=True)
 
 
@@ -627,12 +645,16 @@ def card(step, title, body):
 # ---------------- 6. 보고서 (자체 완결 HTML, 브라우저에서 인쇄하면 PDF) ----------------
 def review_reasons(a):
     """훈련 표본에서 상대적으로 취약한 지표를 실제 수치와 함께 표시한다."""
-    data = a['ind']
-    weak = data[data['지표'].isin(F.FEAT) & (data['안전도 위치'] < 20)]
     return [
         f"{row['지표']} {F.fmt(row['값'])} · 정상 중앙값 {F.fmt(row['정상 중앙값'])} · 안전도 {F.fmt(row['안전도 위치'])}/100"
-        for _, row in weak.nsmallest(3, '안전도 위치').iterrows()
+        for _, row in review_rows(a).iterrows()
     ]
+
+
+def review_rows(a):
+    """안전도 20 미만인 모델 입력 지표 중 가장 낮은 3개."""
+    data = a['ind']
+    return data[data['지표'].isin(F.FEAT) & (data['안전도 위치'] < 20)].nsmallest(3, '안전도 위치')
 
 
 @st.cache_data(show_spinner=False, max_entries=16)
@@ -1047,14 +1069,17 @@ if STEP == ON['final_']:
 if STEP == ON['start']:
     with start:
         st.subheader('이 앱은 무엇인가요?')
-        st.markdown('외상·어음으로 물건을 파는 **중소기업 사장님**이 거래처의 재무제표 숫자만으로 **부도 위험**을 보고, '
-                    '내 사업의 마진·손실률에 맞춰 **🟢 거래 / 🟡 조건부 / 🔴 보류**와 거래 조건까지 정하도록 돕는 AI 조기경보 서비스예요.')
-        c = st.columns(3)
-        for col_, (stp, t, b) in zip(c, [('WHO', '누구를 위한 앱', '외상 거래가 많은 중소기업 영업·재무 담당자. 비싼 신용보고서를 모든 거래처에 살 수 없는 회사.'),
-                                        ('HOW', '어떻게 판단하나', '미국 상장사 78,682건으로 학습한 AI가 부도 직전 재무제표와 얼마나 닮았는지 점수를 내고, 비용 기준으로 신호등을 정해요.'),
-                                        ('GET', '무엇을 얻나', '신호등 판정, 약한 재무 영역, 선금·담보·한도 같은 거래 전략, 내려받는 PDF 보고서.')]):
-            col_.markdown(card(stp, t, b), unsafe_allow_html=True)
-        st.write('')
+        st.markdown('<div class="lead">'
+                    '<div><div class="k">WHO · 누구를 위한 앱</div><div class="v">외상 거래가 많은 중소기업 영업·재무 담당자</div>'
+                    '<p>비싼 신용보고서를 모든 거래처에 살 수 없는 회사.</p></div>'
+                    '<div><div class="k">WHY · 무엇을 위한 앱</div><div class="v">거래처의 부도 위험을 미리 보고 외상 거래 조건을 정합니다</div>'
+                    '<p>외상·어음으로 물건을 파는 <b>중소기업 사장님</b>이 거래처의 재무제표 숫자만으로 <b>부도 위험</b>을 보고, '
+                    '내 사업의 마진·손실률에 맞춰 <b>🟢 거래 / 🟡 조건부 / 🔴 보류</b>와 거래 조건까지 정하도록 돕는 AI 조기경보 서비스예요.</p></div></div>',
+                    unsafe_allow_html=True)
+        st.markdown(views.spec(['구분', '내용'],
+                               [('HOW · 어떻게 판단하나', '미국 상장사 78,682건으로 학습한 AI가 부도 직전 재무제표와 얼마나 닮았는지 점수를 내고, 비용 기준으로 신호등을 정해요.'),
+                                ('GET · 무엇을 얻나', '신호등 판정, 약한 재무 영역, 선금·담보·한도 같은 거래 전략, 내려받는 PDF 보고서.')]), unsafe_allow_html=True)
+        st.markdown('**판정은 세 가지 신호등으로 나와요**')
         c = st.columns(3)
         for col_, k in zip(c, ['green', 'yellow', 'red']):
             col_.markdown(f'<div class="card" style="text-align:center">{mascot.img(k, 110)}<h4>{LIGHT[k][0]} {LIGHT[k][1]}</h4>'
@@ -1407,29 +1432,49 @@ if STEP == ON['tab_res']:
                 st.write(E['truth'])
 
 if STEP == ON['tab_st']:
-    with tab_st:
+    with tab_st, st.container(key='pro'):   # 이 화면의 카드는 그림자·호버 없이 그린다
         who()
         st.markdown(f'#### ⑮ 추천 거래 전략 — {S["headline"]}')
         reasons = review_reasons(A)
         names_ev = {'green': '🟢 일반 외상', 'yellow': '🟡 조건부 (선금·담보)', 'red': '🔴 보류 (현금 거래)'}
         best_ = max(A['ev'], key=A['ev'].get)
-        facts([('위험점수', risk_pct(A['score']), f'기준값 노랑 {risk_pct(A["ty"])} / 빨강 {risk_pct(A["tr"])}'),
-               ('기대손익이 가장 큰 선택', names_ev[best_], f'거래 1건 {A["ev"][best_]:+,.0f}만 원'),
-               ('먼저 살필 곳', f'지표 {len(reasons)}개 · 질문 묶음 {len(S["weak"])}개', '안전도가 낮은 지표와 약한 질문 묶음')])
-        t_terms, t_check, t_ev, t_sim, t_plan = st.tabs(['📋 권고 조건', '🩺 확인·추가 조치', '💰 기대손익', '🧮 시뮬레이션', '🗓️ 실행 계획'],
-                                                            key='strategy_tab', on_change='rerun')   # 선금 버튼·슬라이더를 움직여도 보던 탭이 유지되게 상태를 기억한다
+        st.markdown(views.sheet([('위험점수', risk_pct(A['score']), f'기준값 노랑 {risk_pct(A["ty"])} / 빨강 {risk_pct(A["tr"])}'),
+                                 ('기대손익이 가장 큰 선택', names_ev[best_], f'거래 1건 {A["ev"][best_]:+,.0f}만 원'),
+                                 ('먼저 살필 곳', f'지표 {len(reasons)}개 · 질문 묶음 {len(S["weak"])}개', '안전도가 낮은 지표와 약한 질문 묶음')]),
+                    unsafe_allow_html=True)
+        t_terms, t_check, t_ev, t_sim, t_plan = st.tabs(['권고 조건', '확인·추가 조치', '기대손익', '시뮬레이션', '실행 계획'],
+                                                        key='strategy_tab', on_change='rerun')   # 질문을 고르거나 슬라이더를 움직여도 보던 탭이 유지되게 상태를 기억한다
         with t_terms:
-            st.caption('항목마다 제안과 근거를 카드로 정리했어요.')
-            st.markdown(views.card_grid(S['terms']), unsafe_allow_html=True)
+            st.markdown(views.spec(['항목', '권고 조건', '판단 근거'], S['terms']), unsafe_allow_html=True)
         with t_check:
+            IND_COLS = {'안전도 위치': st.column_config.ProgressColumn('안전도 (0–100)', min_value=0, max_value=100, format='%.0f'),
+                        '값': st.column_config.NumberColumn(format='%.2f'), '정상 중앙값': st.column_config.NumberColumn(format='%.2f'),
+                        '부도 직전 중앙값': st.column_config.NumberColumn(format='%.2f'), '답하는 질문': st.column_config.TextColumn('이 지표가 답하는 것')}
+            show_ = ['지표', '값', '정상 중앙값', '부도 직전 중앙값', '안전도 위치', '답하는 질문']
             st.markdown('**거래 조건을 정하기 전에 확인할 지표**')
             st.caption('훈련 표본에서 안전도 20 미만인 지표 중 최대 3개입니다. 값과 중앙값은 재무 분석 탭과 같은 단위입니다.')
-            st.markdown('\n'.join('- ' + reason for reason in reasons) if reasons else '안전도 20 미만인 지표는 없어요.')
-            st.markdown('**약한 질문 묶음에 맞춘 추가 조치**')
-            if S['weak']:
-                st.markdown(views.card_grid([(q[:1] + ' ' + SHORT[q], t, w) for q, t, w in S['weak']]), unsafe_allow_html=True)
+            if reasons:
+                st.dataframe(review_rows(A)[show_], hide_index=True, width='stretch', column_config=IND_COLS)
             else:
-                st.write('질문 5가지 중 특히 약한 곳(안전도 25 미만)은 없어요.')
+                st.write('안전도 20 미만인 지표는 없어요.')
+            st.markdown('**약한 질문 묶음에 맞춘 추가 조치**')
+            g_ = A['groups']
+            weak_q = {q: (t, w) for q, t, w in S['weak']}
+            st.write('약한 질문 묶음(안전도 25 미만): ' + ', '.join(q[:1] + ' ' + SHORT[q] for q in weak_q) + '. 아래에서 질문을 누르면 조치와 지표가 보여요.'
+                     if weak_q else '질문 5가지 중 특히 약한 곳(안전도 25 미만)은 없어요. 아래에서 질문을 눌러 영역별 수치를 확인할 수 있어요.')
+            pick = st.segmented_control('질문 고르기', list(F.QUESTION_GROUPS), key='check_q', required=True, label_visibility='collapsed', width='stretch',
+                                        default=g_.fillna(101).idxmin(),   # 처음에는 가장 약한 질문을 펼쳐 둔다
+                                        format_func=lambda q: f'{q[:1]} {SHORT[q]}' + ('' if pd.isna(g_[q]) else f' {g_[q]:.0f}') + (' · 약함' if q in weak_q else ''))
+            st.markdown(f'##### {pick}')
+            st.markdown(views.sheet([('이 거래처 안전도', F.fmt(g_[pick]), status(g_[pick])),
+                                     ('정상 기업 중앙값', F.fmt(GROUP_REF['정상'][pick]), '훈련용 정상 기업'),
+                                     ('부도 직전 중앙값', F.fmt(GROUP_REF['부도 직전'][pick]), '훈련용 부도 직전 기업')]), unsafe_allow_html=True)
+            act_, why_ = GROUP_ACTION[pick]
+            if pick in weak_q:
+                st.warning(f'**권고 조치 · {act_}** — {why_}')
+            else:
+                st.info(f'안전도 25 이상이라 추가 조치 대상이 아니에요. 이 영역이 약해지면 권하는 조치: **{act_}** — {why_}')
+            st.dataframe(A['ind'][A['ind']['질문'] == pick][show_], hide_index=True, width='stretch', column_config=IND_COLS)
             for n in S['notes']:
                 st.warning(n)
         with t_ev:
