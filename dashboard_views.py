@@ -210,8 +210,13 @@ def explore(train, adjusted, target):
 
 def generate(context, token):
     # 고정된 Google 주소에 요약만 보낸다. 인증 정보는 URL, 결과 파일, 오류 메시지에서 제외한다.
-    prompt = ('한국어로 중소기업 외상거래 검토안을 작성하세요. 아래 판정과 조건은 변경하지 마세요. '
-              '계약 전 질문, 납품 중 점검, 연체 시 대응 각 두 가지를 담당자와 함께 각 조치를 65자 이내의 전문적인 존댓말 문장으로 작성하세요. 머리말과 제목 없이 단계|실행 제안 형식으로 줄마다 한 개씩 총 여섯 줄을 작성하세요. '
+    prompt = ('한국어로 중소기업 외상거래 검토 의견을 작성하세요. 아래 판정과 안전도 수치는 바꾸지 말고, 그 수치를 근거로 해석하세요. '
+              '머리말·제목·마크다운 없이 한 줄에 하나씩 구분|항목|내용 형식으로 정확히 20줄을 작성하세요. '
+              '종합 의견 3줄(항목: 강점, 유의점, 종합 판단), '
+              '질문별 해석 5줄(항목: 질문 번호와 짧은 이름, 내용: 안전도 수치를 정상 기업·부도 직전 중앙값과 비교한 뜻과 담당자가 확인할 점), '
+              '계약 전 질문 3줄, 납품 중 점검 3줄, 연체 시 대응 3줄(항목: 담당 부서), '
+              '재점검 신호 3줄(항목: 지켜볼 지표, 내용: 어떤 변화가 보이면 거래 조건을 다시 볼지). '
+              '내용은 각 120자 이내의 전문적인 존댓말 문장으로 쓰세요. '
               '없는 수치, 신용등급, 법률 주장, 회수 보장은 만들지 마세요. '+context)
     req=urllib.request.Request('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent',
         # 짧은 검토안이므로 추론 수준을 낮춰 대기 시간을 줄인다.
@@ -221,13 +226,13 @@ def generate(context, token):
         candidate=json.load(response)['candidates'][0]
         if candidate.get('finishReason')!='STOP':
             raise ValueError('incomplete')
-        return '\n'.join(p.get('text','') for p in candidate['content']['parts'] if not p.get('thought')).strip()[:1800]
+        return '\n'.join(p.get('text','') for p in candidate['content']['parts'] if not p.get('thought')).strip()[:6000]
 
 
 POOL = ThreadPoolExecutor(2)   # Gemini 호출을 화면 뒤에서 돌린다
 
 
-def strategy_document(entry, analysis, strategy, cost, verdict, reasons, wait=False):
+def strategy_document(entry, analysis, strategy, cost, verdict, reasons, wait=False, detail=''):
     st.markdown('#### 거래 조건 시뮬레이션')
     # 선금은 미회수 원금만 줄인다고 가정한다. 사이드바의 담보 효과와 중복 계산하지 않는다.
     st.session_state.setdefault('advance_'+analysis['decision'],dict(green=10,yellow=40,red=100)[analysis['decision']])
@@ -252,8 +257,8 @@ def strategy_document(entry, analysis, strategy, cost, verdict, reasons, wait=Fa
     for title,body in steps:
         st.markdown(f'**{title}** · {body}')
     weak=[q for q,_,_ in strategy['weak']]
-    context=f'판정 {verdict}, 취약 영역 {", ".join(weak) or "확인된 영역 없음"}, 가정 선금 {advance}%.'
-    # 기업명, 원본 파일, 거래 금액 및 위험점수는 외부로 보내지 않는다.
+    context=f'판정 {verdict}, 권고 {strategy["headline"]}, 취약 영역 {", ".join(weak) or "확인된 영역 없음"}, 가정 선금 {advance}%. {detail}'
+    # 기업명, 원본 파일, 거래 금액 및 위험점수는 외부로 보내지 않는다. 질문별 안전도 백분위와 지표 이름만 보낸다.
     model_info = analysis.get('model') or ('추천 모델 · 입력 14개' if entry['unlisted'] else '추천 모델 · 입력 15개')
     validation = analysis.get('validation', '판별용 2010–2013')
     # Gemini는 화면에 드러내지 않고 뒤에서 돌린다. ⑮에서 미리 요청해 두고, ⑯ 보고서(wait=True)에서 결과를 받아 문서에만 넣는다.
@@ -304,9 +309,17 @@ def strategy_document(entry, analysis, strategy, cost, verdict, reasons, wait=Fa
         rows=[]
         for line in ai.splitlines():
             if line.strip():
-                cells = [v.strip() for v in line.strip('| ').split('|',1)]
-                rows.append(cells if len(cells)==2 else ['검토 사항',line])
-        ai_table='<h2>Gemini 추가 전략 · 검토용 초안</h2>'+table(['단계','실행 제안'],rows)
+                cells = [v.strip() for v in line.strip('| ').split('|',2)]
+                rows.append(cells if len(cells)==3 else ['검토 사항','',line.strip()])
+        # 종합 의견은 글머리표로 먼저 보여주고, 나머지는 구분마다 작은 제목과 표로 묶는다.
+        opinion=''.join('<li><b>'+esc(k)+'</b> — '+esc(v)+'</li>' for g,k,v in rows if g=='종합 의견')
+        groups={}
+        for g,k,v in rows:
+            if g!='종합 의견':
+                groups.setdefault(g,[]).append([k,v])
+        ai_table=('<h2>Gemini 추가 분석과 전략 · 검토용 초안</h2>'
+                  '<p>웹앱의 판정과 질문별 안전도를 근거로 AI가 덧붙인 해석이에요. 수치와 판정은 웹앱 결과 그대로이며, 계약 전에 담당자가 검토하세요.</p>'
+                  +('<ul>'+opinion+'</ul>' if opinion else '')+''.join('<h3>'+esc(g)+'</h3>'+table(['항목','내용'],r) for g,r in groups.items()))
     return f"""<!doctype html><html lang="ko"><meta charset="utf-8">
     <style>body{{font:16px/1.6 sans-serif;color:#233756;background:white;max-width:850px;margin:30px auto;padding:0 16px}}
     h2{{color:#214880;font-size:18px}}table{{border-collapse:collapse;width:100%}}th,td{{padding:8px;border:1px solid #ced9e8;text-align:left}}

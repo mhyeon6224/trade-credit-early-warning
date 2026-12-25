@@ -234,6 +234,42 @@ def status(pos):
     return '위험 구간' if pos < 20 else ('주의' if pos < 40 else '양호')
 
 
+# 정상 기업·부도 직전 기업 중앙값의 질문별 안전도 (화면 레이더와 보고서가 같은 값을 쓴다)
+REF = {lab: pd.Series({k: safe_pos(k, MED.loc[k, lab]) for k in F.FEAT}).groupby(GROUP_OF).mean().reindex(list(F.QUESTION_GROUPS))
+       for lab in ['정상', '부도 직전']}
+
+
+def radar_svg(g):
+    """보고서용 오각형 그림. HTML과 PDF가 같은 SVG를 쓴다 (색은 화면 모드와 무관하게 인쇄용 고정)."""
+    import math
+    cx, cy, R = 160, 132, 92
+    xy = lambda i, v: (cx + R * v / 100 * math.cos(math.radians(72 * i - 90)), cy + R * v / 100 * math.sin(math.radians(72 * i - 90)))
+    ring = lambda vals: ' '.join('%.1f,%.1f' % xy(i, v) for i, v in enumerate(vals))
+    out = [f'<polygon points="{ring([t] * 5)}" fill="none" stroke="#D7DEEC" stroke-width="1"/>' for t in (20, 40, 60, 80, 100)]
+    for i, q in enumerate(F.QUESTION_GROUPS):
+        (x, y), (lx, ly) = xy(i, 100), xy(i, 120)
+        out.append(f'<line x1="{cx}" y1="{cy}" x2="{x:.1f}" y2="{y:.1f}" stroke="#D7DEEC" stroke-width="1"/>'
+                   f'<text x="{lx:.1f}" y="{ly + 4:.1f}" font-size="11" text-anchor="middle" fill="#1F2937">{q[:1]} {SHORT[q]}</text>')
+    series = [('정상 기업 중앙값', REF['정상'], GREEN), ('부도 직전 중앙값', REF['부도 직전'], RED), ('이 거래처', pd.Series(g), NAVY)]
+    for n, (lab, vals, clr) in enumerate(series):
+        mine = lab == '이 거래처'
+        out.append(f'<polygon points="{ring(vals.fillna(50))}" fill="{clr}" fill-opacity="{.22 if mine else 0}" stroke="{clr}" stroke-width="{3 if mine else 1.5}"/>'
+                   f'<line x1="330" y1="{96 + 24 * n}" x2="356" y2="{96 + 24 * n}" stroke="{clr}" stroke-width="{3 if mine else 1.5}"/>'
+                   f'<text x="364" y="{100 + 24 * n}" font-size="11" fill="#1F2937">{lab}</text>')
+    out.append('<text x="330" y="182" font-size="10" fill="#6B7280">바깥쪽일수록 안전 (0–100)</text>')
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="500" height="262" viewBox="0 0 500 262">' + ''.join(out) + '</svg>'
+
+
+def ai_detail(a):
+    """Gemini에 보내는 분석 요약. 기업명·금액·위험점수 없이 질문별 안전도 백분위와 지표 이름만 담는다."""
+    f = lambda v: '-' if pd.isna(v) else f'{v:.0f}'
+    groups = '; '.join(f'{q} {f(v)}({status(v)}, 정상 기업 중앙값 {f(REF["정상"][q])}, 부도 직전 중앙값 {f(REF["부도 직전"][q])})' for q, v in a['groups'].items())
+    low = a['ind'][a['ind']['상태'].isin(['위험 구간', '주의'])]
+    return (f'질문별 안전도(0 가장 위험, 100 가장 안전, 20 미만 위험 구간, 40 미만 주의): {groups}. '
+            f'위험을 가장 많이 올린 지표: {", ".join(a["top"].index) or "없음"}. '
+            f'위험 구간·주의 지표: {", ".join(low["지표"] + " " + low["상태"]) or "없음"}.')
+
+
 def explain(row, unlisted=False):
     """로지스틱 회귀 기준, 이 기업의 위험을 가장 많이 올린 지표 3개."""
     lg = art['logit_unlisted' if unlisted else 'logit']
@@ -614,6 +650,7 @@ def pdf_report(report):
     h1, h2 {color: #193968;}
     h1 {font-size: 19pt;}
     h2 {font-size: 13pt; margin-top: 14pt;}
+    h3 {font-size: 10.5pt; color: #193968; margin-top: 8pt;}
     table {width: 100%; border-collapse: collapse; font-size: 9pt;}
     th, td {padding: 4pt; border: 0.5pt solid #ced9e8;}
     th {background-color: #193968; color: white;}
@@ -623,7 +660,7 @@ def pdf_report(report):
     def pieces(section):
         # 문단·표 단위로 나눈다. 제목은 바로 뒤 내용과 한 묶음으로 두고, 긴 표는 20행씩 나눠 머리줄을 다시 붙인다.
         blocks = []
-        for part in re.split(r'(?=<(?:h1|h2|p|div|table|ul)[ >])', section):
+        for part in re.split(r'(?=<(?:h1|h2|h3|p|div|table|ul)[ >])', section):
             if not part.strip():
                 continue
             parts = [part]
@@ -643,8 +680,8 @@ def pdf_report(report):
     writer = pymupdf.DocumentWriter(stream)
     page = pymupdf.paper_rect('a4')
     area = page + (34, 35, -34, -35)
-    # 재무지표 상세와 거래 전략은 각각 새 페이지에서 시작한다.
-    for section in body.replace('<h2>4.', '<!--page--><h2>4.').replace('<h2>5.', '<!--page--><h2>5.').replace('<h2>7.', '<!--page--><h2>7.').split('<!--page-->'):
+    # 위험을 올린 지표·재무지표 상세(3–4번)와 거래 전략은 각각 새 페이지에서 시작한다. 1쪽은 판정과 오각형 그림이 채운다.
+    for section in body.replace('<h2>3.', '<!--page--><h2>3.').replace('<h2>5.', '<!--page--><h2>5.').replace('<h2>7.', '<!--page--><h2>7.').split('<!--page-->'):
         blocks = pieces(section)
         if not blocks:
             continue
@@ -701,7 +738,8 @@ def report_html(e, a, s):
     icon, title, msg = LIGHT[a['decision']]
     col = COLOR[a['decision']]
     fmtv = lambda v: '-' if pd.isna(v) else F.fmt(v)
-    grows = ''.join(f'<tr><td>{esc(q)}</td><td>{fmtv(v)}</td><td>{status(v)}</td></tr>' for q, v in a['groups'].items())
+    grows = ''.join(f'<tr><td>{esc(q)}</td><td><b>{fmtv(v)}</b></td><td>{fmtv(REF["정상"][q])}</td><td>{fmtv(REF["부도 직전"][q])}</td><td>{status(v)}</td></tr>'
+                    for q, v in a['groups'].items())
     irows = ''.join(f'<tr><td>{esc(r["질문"][:1])}</td><td>{esc(r["지표"])}</td><td>{fmtv(r["값"])}</td><td>{fmtv(r["안전도 위치"])}</td>'
                     f'<td>{fmtv(r["정상 중앙값"])}</td><td>{fmtv(r["부도 직전 중앙값"])}</td><td>{esc(r["상태"])}</td></tr>' for _, r in a['ind'].iterrows())
     top = ''.join(f'<li><b>{esc(k)}</b> {fmtv(e["row"][k])} — {esc(F.QUESTIONS[k])}</li>' for k in a['top'].index) or '<li>위험을 올린 지표가 없어요.</li>'
@@ -732,7 +770,9 @@ th,td{{border:1px solid #D7DEEC;padding:6px 8px;text-align:left}} th{{background
 기준값 노랑 {risk_pct(a['ty'])} / 빨강 {risk_pct(a['tr'])}</div>
 <h2>2. 질문 5가지로 본 재무 상태</h2>
 <p class="note">안전도 위치: 0 = 가장 위험한 쪽, 100 = 가장 안전한 쪽 (공통 비교용 1999–2009 상장사 기준 백분위, 질문 묶음 평균)</p>
-<table><tr><th>질문</th><th>안전도 위치</th><th>상태</th></tr>{grows}</table>
+<table><tr><th>질문</th><th>이 거래처</th><th>정상 기업 중앙값</th><th>부도 직전 중앙값</th><th>상태</th></tr>{grows}</table>
+<p class="note">아래 오각형은 위 표를 그린 것이에요. 이 거래처(남색)가 정상 기업 중앙값(초록)에 가까울수록 안전하고, 부도 직전 중앙값(빨강)에 가까울수록 위험해요.</p>
+<div style="text-align:center">{radar_svg(a['groups'])}</div>
 <h2>3. 위험을 가장 많이 올린 지표 (로지스틱 회귀 기준)</h2><ul>{top}</ul>
 <h2>4. 공통 참고 지표 15개 상세</h2>
 <table><tr><th>질문</th><th>지표</th><th>값</th><th>안전도 위치</th><th>정상 중앙값</th><th>부도 직전 중앙값</th><th>상태</th></tr>{irows}</table>
@@ -1231,11 +1271,9 @@ if STEP == ON['tab_an']:
         c1, c2 = st.columns([1, 1.3])
         with c1:
             # 레이더 차트: 이 거래처 vs 정상 기업 중앙값 vs 부도 직전 중앙값
-            ref = {lab: pd.Series({k: safe_pos(k, MED.loc[k, col_]) for k in F.FEAT}).groupby(GROUP_OF).mean().reindex(list(F.QUESTION_GROUPS))
-                   for lab, col_ in [('정상 기업 중앙값', '정상'), ('부도 직전 중앙값', '부도 직전')]}
             theta = [SHORT[q] for q in F.QUESTION_GROUPS] + [SHORT[list(F.QUESTION_GROUPS)[0]]]
             fig = go.Figure()
-            for lab, vals, clr in [('정상 기업 중앙값', ref['정상 기업 중앙값'], GREEN), ('부도 직전 중앙값', ref['부도 직전 중앙값'], RED),
+            for lab, vals, clr in [('정상 기업 중앙값', REF['정상'], GREEN), ('부도 직전 중앙값', REF['부도 직전'], RED),
                                    ('이 거래처', g, INK)]:
                 v = list(vals.fillna(50)) + [vals.fillna(50).iloc[0]]
                 fig.add_trace(go.Scatterpolar(r=v, theta=theta, name=lab, line=dict(color=clr, width=3 if lab == '이 거래처' else 1.5),
@@ -1390,7 +1428,7 @@ if STEP == ON['tab_st']:
         st.caption('전략은 판정과 약한 지표에 따른 **규칙 기반 참고 의견**이에요. 위 재현율처럼 부도를 다 잡지 못하는 보조 도구라, '
                    '최종 결정은 거래 이력·현장 정보·유료 신용조회와 함께 내리세요.')
 
-        strategy_rep = views.strategy_document(E,A,S,cost,LIGHT[A['decision']][1],reasons)
+        strategy_rep = views.strategy_document(E,A,S,cost,LIGHT[A['decision']][1],reasons,detail=ai_detail(A))
 
 if STEP == ON['tab_rep']:
     with tab_rep:
@@ -1402,16 +1440,16 @@ if STEP == ON['tab_rep']:
                               f'<b>사용자가 학습한 모델로 판정한 보고서</b> — {html.escape(MY0["name"])} · 노랑 {risk_pct(MY0["ty"])} / 빨강 {risk_pct(MY0["tr"])}</div>', 1)
         ph_ = st.empty()
         with ph_.container():   # 전략 문서만 만들고 ⑮ 화면은 지운다 (선금 슬라이더 값은 유지)
-            strategy_rep = views.strategy_document(E,A,S,cost,LIGHT[A['decision']][1],review_reasons(A),wait=True)
+            strategy_rep = views.strategy_document(E,A,S,cost,LIGHT[A['decision']][1],review_reasons(A),wait=True,detail=ai_detail(A))
         ph_.empty()
         strategy_pdf = pdf_report(strategy_rep)
         # 통합 PDF에는 AI 추가 전략이 전략 보고서 쪽에 한 번만 들어가도록, 진단 보고서에 붙이기 전에 합친다.
         st.download_button('진단과 거래 전략 함께 받기 (통합 PDF)', combine_reports(pdf_report(rep),strategy_pdf),
                            f'거래처_통합보고서_{E["name"]}.pdf', 'application/pdf', type='primary', on_click='ignore')
-        # 따로 받는 진단 보고서에도 같은 AI 추가 전략 표를 5번 거래 전략 뒤에 넣는다.
-        ai_part = strategy_rep.partition('<h2>Gemini')[2].partition('</table>')[0]
+        # 따로 받는 진단 보고서에도 같은 AI 추가 분석을 5번 거래 전략 뒤에 넣는다.
+        ai_part = strategy_rep.partition('<h2>Gemini')[2].partition('<h2>판단 시')[0]
         if ai_part:
-            rep = rep.replace('<h2>6.', '<h2>Gemini' + ai_part + '</table><h2>6.', 1)
+            rep = rep.replace('<h2>6.', '<h2>Gemini' + ai_part + '<h2>6.', 1)
         diagnosis_pdf = pdf_report(rep)
         c1, c2 = st.columns(2)
         c1.download_button('📄 진단 보고서 내려받기 (HTML)', rep.encode('utf-8'), f'거래처진단_{E["name"]}.html', 'text/html', type='primary')
