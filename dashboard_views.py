@@ -55,6 +55,9 @@ def appearance():
         .stApp :is(.sheet,.sheet>div,.spec,.spec th,.spec td,.lead,.lead>div) {background:#1d2b44;border-color:#415575;color:#e7eefb}
         .stApp :is(.sheet .v,.lead .v,.spec td:first-child,.sheet .k,.lead .k) {color:#98c5ff}
         .stApp :is(.sheet .n,.lead p,.spec th) {color:#cfdaeb}
+        .stApp .spec .sub {color:#cfdaeb}
+        .stApp .spec .bar {background:#415575}
+        .stApp .spec .bar i {background:#98c5ff}
         .stApp .hero {background:linear-gradient(125deg,#213660,#2755a7)}
         .stApp .verdict .big {color:inherit}
         </style>""")
@@ -235,12 +238,6 @@ def generate(context, token):
 POOL = ThreadPoolExecutor(2)   # Gemini 호출을 화면 뒤에서 돌린다
 
 
-def card_grid(items):
-    # (작은 라벨, 제목, 설명) 묶음을 화면 폭에 맞춰 줄바꿈되는 카드 격자로 만든다.
-    return ('<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:.25rem 0 1rem">'
-            +''.join(f'<div class="card"><div class="step">{a}</div><h4>{b}</h4><p>{c}</p></div>' for a,b,c in items)+'</div>')
-
-
 def sheet(items):
     # (라벨, 값, 설명) 묶음을 가는 선으로만 나눈 요약 띠로 만든다.
     return '<div class="sheet">'+''.join(f'<div><div class="k">{a}</div><div class="v">{b}</div><div class="n">{c}</div></div>' for a,b,c in items)+'</div>'
@@ -282,7 +279,7 @@ def strategy_document(entry, analysis, strategy, cost, verdict, reasons, wait=Fa
     with plan:
         st.markdown('#### 거래 실행 계획')
         st.caption('시점별로 누가 무엇을 확인할지 순서대로 정리했어요.')
-        st.markdown(card_grid([(f'{n}단계 · {title.split(" · ")[0]}',title.split(' · ')[1],body) for n,(title,body) in enumerate(steps,1)]),unsafe_allow_html=True)
+        st.markdown(spec(['단계','시점','담당','확인 및 조치 사항'],[(f'{n}단계',*title.split(' · '),body) for n,(title,body) in enumerate(steps,1)]),unsafe_allow_html=True)
     weak=[q for q,_,_ in strategy['weak']]
     context=f'판정 {verdict}, 권고 {strategy["headline"]}, 취약 영역 {", ".join(weak) or "확인된 영역 없음"}, 가정 선금 {advance}%. {detail}'
     # 기업명, 원본 파일, 거래 금액 및 위험점수는 외부로 보내지 않는다. 질문별 안전도 백분위와 지표 이름만 보낸다.
@@ -330,7 +327,7 @@ def strategy_document(entry, analysis, strategy, cost, verdict, reasons, wait=Fa
     actions = table(['시점','담당','확인 및 조치 사항'],[(t.split(' · ')[0],t.split(' · ')[1],v.replace('하세요.','하십시오.')) for t,v in steps])
     cash = table(['선금 비율','선금','외상 잔액','부도 시 잔액 손실'],[
         [f'{advance}%', f'{upfront:,.2f}만 원', f'{exposure:,.2f}만 원', f'{downside:,.2f}만 원']])
-    extra = table(['취약 영역','권고 조치'],[(q,t) for q,t,_ in strategy['weak']]) if weak else ''
+    extra = '<h2>약한 질문 묶음에 맞춘 추가 조치</h2>'+table(['취약 영역','권고 조치'],[(q,t) for q,t,_ in strategy['weak']]) if weak else ''   # 이유는 진단 보고서에 있다
     ai_table=''
     if ai:
         # AI가 구분 기호를 지키지 않아도 문장을 버리지 않고 원문을 보존한다.

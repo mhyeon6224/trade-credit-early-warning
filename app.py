@@ -100,14 +100,20 @@ button[data-baseweb="tab"][aria-selected="true"] p {{color: {NAVY}; font-weight:
 .lead .v {{font-size: 1.32rem; font-weight: 800; color: {NAVY}; margin: .35rem 0 .5rem; line-height: 1.35; word-break: keep-all;}}
 .sheet .n {{font-size: .86rem; color: #4B5563;}}
 .lead p {{margin: 0; color: #374151; font-size: .95rem; line-height: 1.6; word-break: keep-all;}}
-.spec {{background: #fff; border: 1px solid #D5DCEA; border-radius: 10px; overflow: hidden; margin: .25rem 0 1rem;}}
+.spec {{background: #fff; border: 1px solid #D5DCEA; border-radius: 10px; margin: .25rem 0 1rem;}}
 .spec table {{width: 100%; border-collapse: collapse; margin: 0;}}
 .spec th {{text-align: left; font-size: .8rem; font-weight: 700; color: #4B5563; background: #F5F7FB; padding: 9px 16px; border: 0; border-bottom: 1px solid #D5DCEA;}}
 .spec td {{padding: 11px 16px; border: 0; border-top: 1px solid #E4E9F2; font-size: .93rem; color: #374151; vertical-align: top; word-break: keep-all;}}
 .spec tr:first-child td {{border-top: 0;}}
 .spec td:first-child {{font-weight: 700; color: {NAVY}; white-space: nowrap;}}
-.st-key-pro .card {{border-radius: 10px; box-shadow: none; transition: none;}}
-.st-key-pro .card:hover {{transform: none; box-shadow: none;}}
+.spec {{overflow-x: auto;}}
+.spec .bar {{display: inline-block; width: 56px; height: 6px; border-radius: 3px; background: #E4E9F2; vertical-align: middle; margin-right: 8px; overflow: hidden;}}
+.spec .bar i {{display: block; height: 100%; background: {NAVY};}}
+.spec .nw {{white-space: nowrap;}}
+.spec .sub {{font-weight: 400; font-size: .82rem; color: #6B7280; white-space: normal; min-width: 190px; margin-top: 2px;}}
+/* 숫자 카드: 좁은 화면에서 "500.0…"처럼 잘리지 않게 줄바꿈을 허용하고, ⑮에서는 글자를 조금 줄인다 */
+[data-testid="stMetricValue"] div {{white-space: normal; overflow: visible; text-overflow: clip; word-break: keep-all;}}
+.st-key-pro [data-testid="stMetricValue"] {{font-size: 1.45rem;}}
 </style>""", unsafe_allow_html=True)
 
 
@@ -651,6 +657,14 @@ def review_reasons(a):
     ]
 
 
+def ind_table(df):
+    """지표 표. 화면 모드를 따르도록 HTML로 그리고 안전도는 막대와 숫자로 함께 보여준다 (20 미만은 빨강)."""
+    bar = lambda v: '–' if pd.isna(v) else f'<span class="nw"><span class="bar"><i style="width:{v:.0f}%{";background:" + RED if v < 20 else ""}"></i></span>{v:.0f}</span>'
+    return views.spec(['지표 · 이 지표가 답하는 것', '값', '정상 중앙값', '부도 직전 중앙값', '안전도 (0–100)'],
+                      [(f"{r['지표']}<div class=\"sub\">{r['답하는 질문']}</div>", F.fmt(r['값']), F.fmt(r['정상 중앙값']), F.fmt(r['부도 직전 중앙값']), bar(r['안전도 위치']))
+                       for _, r in df.iterrows()])
+
+
 def review_rows(a):
     """안전도 20 미만인 모델 입력 지표 중 가장 낮은 3개."""
     data = a['ind']
@@ -1084,12 +1098,11 @@ if STEP == ON['start']:
         for col_, k in zip(c, ['green', 'yellow', 'red']):
             col_.markdown(f'<div class="card" style="text-align:center">{mascot.img(k, 110)}<h4>{LIGHT[k][0]} {LIGHT[k][1]}</h4>'
                           f'<p><b>{PIG_TEXT[k]}</b><br>{LIGHT[k][2]}</p></div>', unsafe_allow_html=True)
-        st.subheader('🗺️ 이렇게 진행돼요')
-        c = st.columns(3)
-        for col_, (stp, t, b) in zip(c, [('①–⑫', '분석 과정', '문제와 목표 → 데이터(내 거래처 넣기) → 목표변수 → 분할 → 훈련용 탐색 → 변수 선정 → 전처리 → 모델 학습 → 과적합 → 비용·컷오프 → 최종 검증 → 해석. ⭐ 추천 설정이 기본이고, 직접 바꿔 학습할 수도 있어요.'),
-                                        ('⑬–⑯', '내 거래처 적용', '② 에서 넣은 내 거래처로 재무 분석 → 신호등 결과 → 거래 전략 → 보고서 내려받기.'),
-                                        ('⑰', '마무리', '기대효과(비용 절감·비즈니스 전략)와 한계.')]):
-            col_.markdown(card(stp, t, b), unsafe_allow_html=True)
+        st.subheader('이렇게 진행돼요')
+        st.markdown('<div class="lead">' + ''.join(f'<div><div class="k">{stp}</div><div class="v">{t}</div><p>{b}</p></div>' for stp, t, b in [
+            ('①–⑫', '분석 과정', '문제와 목표 → 데이터(내 거래처 넣기) → 목표변수 → 분할 → 훈련용 탐색 → 변수 선정 → 전처리 → 모델 학습 → 과적합 → 비용·컷오프 → 최종 검증 → 해석. ⭐ 추천 설정이 기본이고, 직접 바꿔 학습할 수도 있어요.'),
+            ('⑬–⑯', '내 거래처 적용', '② 에서 넣은 내 거래처로 재무 분석 → 신호등 결과 → 거래 전략 → 보고서 내려받기.'),
+            ('⑰', '마무리', '기대효과(비용 절감·비즈니스 전략)와 한계.')]) + '</div>', unsafe_allow_html=True)
         st.write('')
         l_, r_ = st.columns(2)
         l_.button('📚 처음부터 단계별로 보기 (① 문제와 목표부터)', key='start_full', on_click=goto, args=(1,), type='primary', use_container_width=True)
@@ -1432,7 +1445,7 @@ if STEP == ON['tab_res']:
                 st.write(E['truth'])
 
 if STEP == ON['tab_st']:
-    with tab_st, st.container(key='pro'):   # 이 화면의 카드는 그림자·호버 없이 그린다
+    with tab_st, st.container(key='pro'):   # 이 화면의 숫자 카드 글자 크기를 따로 잡는다
         who()
         st.markdown(f'#### ⑮ 추천 거래 전략 — {S["headline"]}')
         reasons = review_reasons(A)
@@ -1447,14 +1460,10 @@ if STEP == ON['tab_st']:
         with t_terms:
             st.markdown(views.spec(['항목', '권고 조건', '판단 근거'], S['terms']), unsafe_allow_html=True)
         with t_check:
-            IND_COLS = {'안전도 위치': st.column_config.ProgressColumn('안전도 (0–100)', min_value=0, max_value=100, format='%.0f'),
-                        '값': st.column_config.NumberColumn(format='%.2f'), '정상 중앙값': st.column_config.NumberColumn(format='%.2f'),
-                        '부도 직전 중앙값': st.column_config.NumberColumn(format='%.2f'), '답하는 질문': st.column_config.TextColumn('이 지표가 답하는 것')}
-            show_ = ['지표', '값', '정상 중앙값', '부도 직전 중앙값', '안전도 위치', '답하는 질문']
             st.markdown('**거래 조건을 정하기 전에 확인할 지표**')
             st.caption('훈련 표본에서 안전도 20 미만인 지표 중 최대 3개입니다. 값과 중앙값은 재무 분석 탭과 같은 단위입니다.')
             if reasons:
-                st.dataframe(review_rows(A)[show_], hide_index=True, width='stretch', column_config=IND_COLS)
+                st.markdown(ind_table(review_rows(A)), unsafe_allow_html=True)
             else:
                 st.write('안전도 20 미만인 지표는 없어요.')
             st.markdown('**약한 질문 묶음에 맞춘 추가 조치**')
@@ -1474,7 +1483,7 @@ if STEP == ON['tab_st']:
                 st.warning(f'**권고 조치 · {act_}** — {why_}')
             else:
                 st.info(f'안전도 25 이상이라 추가 조치 대상이 아니에요. 이 영역이 약해지면 권하는 조치: **{act_}** — {why_}')
-            st.dataframe(A['ind'][A['ind']['질문'] == pick][show_], hide_index=True, width='stretch', column_config=IND_COLS)
+            st.markdown(ind_table(A['ind'][A['ind']['질문'] == pick]), unsafe_allow_html=True)
             for n in S['notes']:
                 st.warning(n)
         with t_ev:
