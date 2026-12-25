@@ -217,7 +217,7 @@ def explore(train, adjusted, target):
 def generate(context, token):
     # 고정된 Google 주소에 요약만 보낸다. 인증 정보는 URL, 결과 파일, 오류 메시지에서 제외한다.
     prompt = ('한국어로 중소기업 외상거래 검토 의견을 작성하세요. 아래 판정과 안전도 수치는 바꾸지 말고, 그 수치를 근거로 해석하세요. '
-              '머리말·제목·마크다운 없이 한 줄에 하나씩 구분|항목|내용 형식으로 정확히 20줄을 작성하세요. '
+              '머리말·제목·마크다운 없이 한 줄에 하나씩 구분|항목|내용 형식으로 정확히 20줄을 작성하세요. "구분|항목|내용"이라는 머리글 줄은 쓰지 마세요. '
               '종합 의견 3줄(항목: 강점, 유의점, 종합 판단), '
               '질문별 해석 5줄(항목: 질문 번호와 짧은 이름, 내용: 안전도 수치를 정상 기업·부도 직전 중앙값과 비교한 뜻과 담당자가 확인할 점), '
               '계약 전 질문 3줄, 납품 중 점검 3줄, 연체 시 대응 3줄(항목: 담당 부서), '
@@ -236,6 +236,18 @@ def generate(context, token):
 
 
 POOL = ThreadPoolExecutor(2)   # Gemini 호출을 화면 뒤에서 돌린다
+
+
+def ai_rows(ai):
+    # AI가 구분 기호를 지키지 않아도 문장을 버리지 않고 원문을 보존한다.
+    # 다만 형식 설명을 그대로 따라 쓴 머리글 줄(구분|항목|내용)과 표 구분선(---|---)은 내용이 아니므로 버린다.
+    rows=[]
+    for line in ai.splitlines():
+        cells=[v.strip() for v in line.strip('| ').split('|',2)]
+        if not line.strip('|-: ') or cells==['구분','항목','내용']:
+            continue
+        rows.append(cells if len(cells)==3 else ['검토 사항','',line.strip()])
+    return rows
 
 
 def sheet(items):
@@ -330,12 +342,7 @@ def strategy_document(entry, analysis, strategy, cost, verdict, reasons, wait=Fa
     extra = '<h2>약한 질문 묶음에 맞춘 추가 조치</h2>'+table(['취약 영역','권고 조치'],[(q,t) for q,t,_ in strategy['weak']]) if weak else ''   # 이유는 진단 보고서에 있다
     ai_table=''
     if ai:
-        # AI가 구분 기호를 지키지 않아도 문장을 버리지 않고 원문을 보존한다.
-        rows=[]
-        for line in ai.splitlines():
-            if line.strip():
-                cells = [v.strip() for v in line.strip('| ').split('|',2)]
-                rows.append(cells if len(cells)==3 else ['검토 사항','',line.strip()])
+        rows=ai_rows(ai)
         # 종합 의견은 글머리표로 먼저 보여주고, 나머지는 구분마다 작은 제목과 표로 묶는다.
         opinion=''.join('<li><b>'+esc(k)+'</b> — '+esc(v)+'</li>' for g,k,v in rows if g=='종합 의견')
         groups={}
